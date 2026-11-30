@@ -14,13 +14,12 @@ using Moq;
 using VirtoCommerce.CoreModule.Core.Currency;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
-using VirtoCommerce.Platform.Core;
 using VirtoCommerce.Xapi.Core.Infrastructure;
 using VirtoCommerce.Xapi.Core.Services;
 using VirtoCommerce.XOrder.Core.Commands;
+using VirtoCommerce.XOrder.Data.Authorization;
 using VirtoCommerce.XOrder.Data.Schemas;
 using Xunit;
-using OrderPermissions = VirtoCommerce.OrdersModule.Core.ModuleConstants.Security.Permissions;
 
 namespace VirtoCommerce.XOrder.Tests.Schemas;
 
@@ -28,7 +27,9 @@ public class ChangeOrderStatusMutationTests
 {
     private const string OrderId = "order-1";
 
+    private readonly CustomerOrder _order = new() { Id = OrderId };
     private readonly Mock<IUserManagerCore> _userManagerCoreMock = new();
+    private readonly Mock<IAuthorizationService> _authorizationServiceMock = new();
     private readonly Mock<IMediator> _mediatorMock = new();
     private ChangeOrderStatusCommand _sentCommand;
 
@@ -38,12 +39,15 @@ public class ChangeOrderStatusMutationTests
             .Setup(x => x.Send(It.IsAny<IRequest<bool>>(), It.IsAny<CancellationToken>()))
             .Callback<IRequest<bool>, CancellationToken>((request, _) => _sentCommand = request as ChangeOrderStatusCommand)
             .ReturnsAsync(true);
+
+        SetupRequirement<CanAccessOrderAuthorizationRequirement>(succeeded: true);
+        SetupRequirement<CanChangeOrderStatusAuthorizationRequirement>(succeeded: false);
     }
 
     [Fact]
     public async Task ChangeOrderStatus_RequiresSignedInUser()
     {
-        await ResolveAsync(Buyer());
+        await ResolveAsync();
 
         _userManagerCoreMock.Verify(x => x.CheckCurrentUserState(It.IsAny<IResolveFieldContext>(), false), Times.Once);
         _userManagerCoreMock.Verify(x => x.CheckCurrentUserState(It.IsAny<IResolveFieldContext>(), true), Times.Never);
@@ -56,54 +60,66 @@ public class ChangeOrderStatusMutationTests
             .Setup(x => x.CheckCurrentUserState(It.IsAny<IResolveFieldContext>(), false))
             .ThrowsAsync(new ExecutionError("Anonymous access denied"));
 
-        var act = () => ResolveAsync(new ClaimsPrincipal(new ClaimsIdentity()));
+        var act = () => ResolveAsync();
 
         await act.Should().ThrowAsync<ExecutionError>();
         _sentCommand.Should().BeNull();
     }
 
     [Fact]
-    public async Task ChangeOrderStatus_Buyer_GetsStorefrontTransitions()
+    public async Task ChangeOrderStatus_NoAccessToOrder_CommandNotSent()
     {
-        await ResolveAsync(Buyer());
+        SetupRequirement<CanAccessOrderAuthorizationRequirement>(succeeded: false);
+
+        var act = () => ResolveAsync();
+
+        await act.Should().ThrowAsync<ExecutionError>();
+        _sentCommand.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ChangeOrderStatus_RequirementNotMet_GetsStorefrontTransitions()
+    {
+        await ResolveAsync();
 
         _sentCommand.Should().NotBeNull();
         _sentCommand.AllowAnyTransition.Should().BeFalse();
     }
 
     [Fact]
-    public async Task ChangeOrderStatus_Buyer_CannotSetAllowAnyTransitionFromInput()
+    public async Task ChangeOrderStatus_RequirementNotMet_CannotSetAllowAnyTransitionFromInput()
     {
-        await ResolveAsync(Buyer(), allowAnyTransitionInInput: true);
+        await ResolveAsync(allowAnyTransitionInInput: true);
 
         _sentCommand.AllowAnyTransition.Should().BeFalse();
     }
 
     [Fact]
-    public async Task ChangeOrderStatus_UserWithGlobalOrderUpdate_CanSetAnyStatus()
+    public async Task ChangeOrderStatus_RequirementMet_CanSetAnyStatus()
     {
-        await ResolveAsync(Buyer(new Claim(PlatformConstants.Security.Claims.PermissionClaimType, OrderPermissions.Update)));
+        SetupRequirement<CanChangeOrderStatusAuthorizationRequirement>(succeeded: true);
+
+        await ResolveAsync();
 
         _sentCommand.AllowAnyTransition.Should().BeTrue();
+        _authorizationServiceMock.Verify(x => x.AuthorizeAsync(
+            It.IsAny<ClaimsPrincipal>(),
+            _order,
+            It.Is<IEnumerable<IAuthorizationRequirement>>(r => r.Single() is CanChangeOrderStatusAuthorizationRequirement)), Times.Once);
     }
 
-    [Fact]
-    public async Task ChangeOrderStatus_Administrator_CanSetAnyStatus()
+    private void SetupRequirement<TRequirement>(bool succeeded)
+        where TRequirement : IAuthorizationRequirement
     {
-        await ResolveAsync(Buyer(new Claim(ClaimTypes.Role, PlatformConstants.Security.SystemRoles.Administrator)));
-
-        _sentCommand.AllowAnyTransition.Should().BeTrue();
+        _authorizationServiceMock
+            .Setup(x => x.AuthorizeAsync(
+                It.IsAny<ClaimsPrincipal>(),
+                It.IsAny<object>(),
+                It.Is<IEnumerable<IAuthorizationRequirement>>(r => r.Single() is TRequirement)))
+            .ReturnsAsync(succeeded ? AuthorizationResult.Success() : AuthorizationResult.Failed());
     }
 
-    private static ClaimsPrincipal Buyer(params Claim[] extraClaims)
-    {
-        var claims = new List<Claim> { new(ClaimTypes.NameIdentifier, "user-1") };
-        claims.AddRange(extraClaims);
-
-        return new ClaimsPrincipal(new ClaimsIdentity(claims, "Bearer"));
-    }
-
-    private async Task<object> ResolveAsync(ClaimsPrincipal principal, bool allowAnyTransitionInInput = false)
+    private async Task<object> ResolveAsync(bool allowAnyTransitionInInput = false)
     {
         var field = BuildSchema().Mutation.Fields.First(x => x.Name == "changeOrderStatus");
 
@@ -117,6 +133,8 @@ public class ChangeOrderStatusMutationTests
         var serviceProviderMock = new Mock<IServiceProvider>();
         serviceProviderMock.Setup(x => x.GetService(typeof(IMediator))).Returns(_mediatorMock.Object);
 
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, "user-1")], "Bearer"));
+
         var contextMock = new Mock<IResolveFieldContext>();
         contextMock.Setup(x => x.Arguments).Returns(new Dictionary<string, ArgumentValue>
         {
@@ -128,29 +146,21 @@ public class ChangeOrderStatusMutationTests
         return await field.Resolver!.ResolveAsync(contextMock.Object);
     }
 
-    private OrderSchema BuildSchemaBuilder()
+    private ISchema BuildSchema()
     {
         var orderServiceMock = new Mock<ICustomerOrderService>();
         orderServiceMock
             .Setup(x => x.GetAsync(It.Is<IList<string>>(ids => ids.Contains(OrderId)), It.IsAny<string>(), It.IsAny<bool>()))
-            .ReturnsAsync([new CustomerOrder { Id = OrderId }]);
+            .ReturnsAsync([_order]);
 
-        var authorizationServiceMock = new Mock<IAuthorizationService>();
-        authorizationServiceMock
-            .Setup(x => x.AuthorizeAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<object>(), It.IsAny<IEnumerable<IAuthorizationRequirement>>()))
-            .ReturnsAsync(AuthorizationResult.Success());
-
-        return new OrderSchema(
+        var schemaBuilder = new OrderSchema(
             Mock.Of<ICurrencyService>(),
-            authorizationServiceMock.Object,
+            _authorizationServiceMock.Object,
             orderServiceMock.Object,
             _userManagerCoreMock.Object);
-    }
 
-    private ISchema BuildSchema()
-    {
         var schema = new Schema { Query = new ObjectGraphType(), Mutation = new ObjectGraphType() };
-        BuildSchemaBuilder().Build(schema);
+        schemaBuilder.Build(schema);
 
         return schema;
     }

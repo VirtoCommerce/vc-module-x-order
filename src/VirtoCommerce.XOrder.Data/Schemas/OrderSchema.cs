@@ -10,7 +10,6 @@ using VirtoCommerce.CoreModule.Core.Currency;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.Platform.Core.Common;
-using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Platform.Core.Settings;
 using VirtoCommerce.Xapi.Core.Extensions;
 using VirtoCommerce.Xapi.Core.Helpers;
@@ -27,7 +26,6 @@ using VirtoCommerce.XOrder.Core.Queries;
 using VirtoCommerce.XOrder.Core.Schemas;
 using VirtoCommerce.XOrder.Data.Authorization;
 using static VirtoCommerce.Xapi.Core.ModuleConstants;
-using OrderPermissions = VirtoCommerce.OrdersModule.Core.ModuleConstants.Security.Permissions;
 using XOrderSettings = VirtoCommerce.XOrder.Core.ModuleConstants.Settings.General;
 
 namespace VirtoCommerce.XOrder.Data.Schemas
@@ -133,10 +131,11 @@ namespace VirtoCommerce.XOrder.Data.Schemas
                                 var type = GenericTypeHelper.GetActualType<ChangeOrderStatusCommand>();
                                 var command = (ChangeOrderStatusCommand)context.GetArgument(type, _commandName);
                                 // Changing the order status requires a signed-in user.
-                                await CheckAuthAsync(context, command.OrderId, allowAnonymous: false);
+                                var order = await CheckAuthAsync(context, command.OrderId, allowAnonymous: false);
 
-                                // Order managers can set any status; other users get the storefront transitions.
-                                command.AllowAnyTransition = context.GetCurrentPrincipal().HasGlobalPermission(OrderPermissions.Update);
+                                // Users who meet CanChangeOrderStatusAuthorizationRequirement can set any status; other users get the storefront transitions.
+                                var changeStatusResult = await _authorizationService.AuthorizeAsync(context.GetCurrentPrincipal(), order, new CanChangeOrderStatusAuthorizationRequirement());
+                                command.AllowAnyTransition = changeStatusResult.Succeeded;
 
                                 return await context.GetMediator().Send(command);
                             })
@@ -262,12 +261,14 @@ namespace VirtoCommerce.XOrder.Data.Schemas
             return new PagedConnection<PaymentIn>(response.Results, query.Skip, query.Take, response.TotalCount);
         }
 
-        private async Task CheckAuthAsync(IResolveFieldContext context, string orderId, bool allowAnonymous = true)
+        private async Task<CustomerOrder> CheckAuthAsync(IResolveFieldContext context, string orderId, bool allowAnonymous = true)
         {
             var order = await _customerOrderService.GetByIdAsync(orderId)
                 ?? throw new ArgumentException($"Order does not exist, ID: '{orderId}'", nameof(orderId));
 
             await AuthorizeAsync(context, order, allowAnonymous);
+
+            return order;
         }
 
         private async Task<CartAggregate> GetCartAggregateAsync(IResolveFieldContext context, string cartId)
