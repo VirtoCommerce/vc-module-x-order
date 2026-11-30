@@ -24,6 +24,7 @@ namespace VirtoCommerce.XOrder.Data.Extensions
 
             services.AddTransient<ICustomerOrderAggregateRepository, CustomerOrderAggregateRepository>();
             services.AddSingleton<IAuthorizationHandler, CanAccessOrderAuthorizationHandler>();
+            services.AddSingleton<IAuthorizationHandler, CanChangeOrderStatusAuthorizationHandler>();
 
             services.AddTransient<CustomerOrderAggregate>();
             services.AddTransient<Func<CustomerOrderAggregate>>(provider => () => provider.CreateScope().ServiceProvider.GetRequiredService<CustomerOrderAggregate>());
