@@ -11,5 +11,8 @@
   </PropertyGroup>
   <ItemGroup>
     <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-rvv3-g6hj-g44x" />
+    <!-- AutoMapper 12.0.1 comes in transitively from platform/xAPI packages (and the test project); the module does not ship it. dev dropped it by a dependency bump, which a hotfix cannot take. -->
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-6vhm-j9h7-f9gh" />
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-gpwp-5797-mjff" />
   </ItemGroup>
 </Project>
