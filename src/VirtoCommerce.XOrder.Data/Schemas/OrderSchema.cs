@@ -25,7 +25,9 @@ using VirtoCommerce.XOrder.Core.Models;
 using VirtoCommerce.XOrder.Core.Queries;
 using VirtoCommerce.XOrder.Core.Schemas;
 using VirtoCommerce.XOrder.Data.Authorization;
+using VirtoCommerce.Platform.Core.Security;
 using static VirtoCommerce.Xapi.Core.ModuleConstants;
+using OrderPermissions = VirtoCommerce.OrdersModule.Core.ModuleConstants.Security.Permissions;
 using XOrderSettings = VirtoCommerce.XOrder.Core.ModuleConstants.Settings.General;
 
 namespace VirtoCommerce.XOrder.Data.Schemas
@@ -130,7 +132,11 @@ namespace VirtoCommerce.XOrder.Data.Schemas
                             {
                                 var type = GenericTypeHelper.GetActualType<ChangeOrderStatusCommand>();
                                 var command = (ChangeOrderStatusCommand)context.GetArgument(type, _commandName);
-                                await CheckAuthAsync(context, command.OrderId);
+                                // Changing the order status requires a signed-in user.
+                                await CheckAuthAsync(context, command.OrderId, allowAnonymous: false);
+
+                                // Order managers can set any status; other users get the storefront transitions.
+                                command.AllowAnyTransition = context.GetCurrentPrincipal().HasGlobalPermission(OrderPermissions.Update);
 
                                 return await context.GetMediator().Send(command);
                             })
@@ -256,12 +262,12 @@ namespace VirtoCommerce.XOrder.Data.Schemas
             return new PagedConnection<PaymentIn>(response.Results, query.Skip, query.Take, response.TotalCount);
         }
 
-        private async Task CheckAuthAsync(IResolveFieldContext context, string orderId)
+        private async Task CheckAuthAsync(IResolveFieldContext context, string orderId, bool allowAnonymous = true)
         {
             var order = await _customerOrderService.GetByIdAsync(orderId)
                 ?? throw new ArgumentException($"Order does not exist, ID: '{orderId}'", nameof(orderId));
 
-            await AuthorizeAsync(context, order, allowAnonymous: true);
+            await AuthorizeAsync(context, order, allowAnonymous);
         }
 
         private async Task<CartAggregate> GetCartAggregateAsync(IResolveFieldContext context, string cartId)
