@@ -135,7 +135,7 @@ namespace VirtoCommerce.XOrder.Data.Schemas
 
                                 // Users who meet CanChangeOrderStatusAuthorizationRequirement can set any status; other users get the storefront transitions.
                                 var changeStatusResult = await _authorizationService.AuthorizeAsync(context.GetCurrentPrincipal(), order, new CanChangeOrderStatusAuthorizationRequirement());
-                                command.AllowAnyTransition = changeStatusResult.Succeeded;
+                                command.RestrictToStorefrontTransitions = !changeStatusResult.Succeeded;
 
                                 return await context.GetMediator().Send(command);
                             })

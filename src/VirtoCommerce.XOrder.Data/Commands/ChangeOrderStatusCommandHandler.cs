@@ -20,11 +20,11 @@ namespace VirtoCommerce.XOrder.Data.Commands
         /// <summary>
         /// Status changes a storefront caller (not an order manager) may make: current status → allowed new statuses.
         /// </summary>
-        protected static readonly IReadOnlyDictionary<string, string[]> StorefrontTransitions = new Dictionary<string, string[]>(StringComparer.Ordinal)
+        protected static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> StorefrontTransitions = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
         {
-            [OrderStatus.New] = [OrderStatus.Cancelled],
-            [OrderStatus.Pending] = [OrderStatus.Cancelled],
-        };
+            [OrderStatus.New] = Array.AsReadOnly([OrderStatus.Cancelled]),
+            [OrderStatus.Pending] = Array.AsReadOnly([OrderStatus.Cancelled]),
+        }.AsReadOnly();
 
         private readonly ICustomerOrderAggregateRepository _customerOrderAggregateRepository;
         private readonly ICustomerOrderService _customerOrderService;
@@ -59,7 +59,7 @@ namespace VirtoCommerce.XOrder.Data.Commands
                 return true;
             }
 
-            if (!request.AllowAnyTransition && !IsStorefrontTransitionAllowed(currentStatus, newStatus))
+            if (request.RestrictToStorefrontTransitions && !IsStorefrontTransitionAllowed(currentStatus, newStatus))
             {
                 throw new ExecutionError($"Changing the order status from '{currentStatus}' to '{newStatus}' is not allowed.") { Code = Constants.ValidationErrorCode };
             }

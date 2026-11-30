@@ -72,7 +72,7 @@ public class ChangeOrderStatusCommandHandlerTests
     {
         var order = SetupOrder(OrderStatus.New);
 
-        var act = () => CreateHandler().Handle(Command(newStatus, allowAnyTransition: true), CancellationToken.None);
+        var act = () => CreateHandler().Handle(Command(newStatus, restrictToStorefrontTransitions: false), CancellationToken.None);
 
         await act.Should().ThrowAsync<ExecutionError>();
         order.Status.Should().Be(OrderStatus.New);
@@ -84,7 +84,7 @@ public class ChangeOrderStatusCommandHandlerTests
     {
         var order = SetupOrder(OrderStatus.New);
 
-        var result = await CreateHandler().Handle(Command(OrderStatus.Completed, allowAnyTransition: true), CancellationToken.None);
+        var result = await CreateHandler().Handle(Command(OrderStatus.Completed, restrictToStorefrontTransitions: false), CancellationToken.None);
 
         result.Should().BeTrue();
         order.Status.Should().Be(OrderStatus.Completed);
@@ -104,7 +104,7 @@ public class ChangeOrderStatusCommandHandlerTests
             .ReturnsAsync(setting);
         var order = SetupOrder(OrderStatus.New);
 
-        await CreateHandler().Handle(Command(customStatus, allowAnyTransition: true), CancellationToken.None);
+        await CreateHandler().Handle(Command(customStatus, restrictToStorefrontTransitions: false), CancellationToken.None);
 
         order.Status.Should().Be(customStatus);
     }
@@ -121,6 +121,32 @@ public class ChangeOrderStatusCommandHandlerTests
     }
 
     [Fact]
+    public async Task Handle_DirectSenderWithDefaultCommand_CanSetAnyStatusFromList()
+    {
+        var order = SetupOrder(OrderStatus.New);
+
+        await CreateHandler().Handle(new ChangeOrderStatusCommand { OrderId = OrderId, Status = OrderStatus.Completed }, CancellationToken.None);
+
+        order.Status.Should().Be(OrderStatus.Completed);
+        VerifySaved(Times.Once());
+    }
+
+    [Fact]
+    public async Task Handle_StatusSettingNotFound_UsesDefaultStatusList()
+    {
+        _settingsManagerMock
+            .Setup(x => x.GetObjectSettingAsync(OrderSettings.OrderStatus.Name, null, null))
+            .ReturnsAsync((ObjectSettingEntry)null);
+        var order = SetupOrder(OrderStatus.New);
+
+        await CreateHandler().Handle(Command(OrderStatus.Cancelled), CancellationToken.None);
+        var act = () => CreateHandler().Handle(Command("Unknown status", restrictToStorefrontTransitions: false), CancellationToken.None);
+
+        order.Status.Should().Be(OrderStatus.Cancelled);
+        await act.Should().ThrowAsync<ExecutionError>();
+    }
+
+    [Fact]
     public async Task Handle_OrderNotFound_Throws()
     {
         var act = () => CreateHandler().Handle(Command(OrderStatus.Cancelled), CancellationToken.None);
@@ -134,9 +160,9 @@ public class ChangeOrderStatusCommandHandlerTests
         return new ChangeOrderStatusCommandHandler(_orderServiceMock.Object, _aggregateRepositoryMock.Object, _settingsManagerMock.Object);
     }
 
-    private static ChangeOrderStatusCommand Command(string status, bool allowAnyTransition = false)
+    private static ChangeOrderStatusCommand Command(string status, bool restrictToStorefrontTransitions = true)
     {
-        return new ChangeOrderStatusCommand { OrderId = OrderId, Status = status, AllowAnyTransition = allowAnyTransition };
+        return new ChangeOrderStatusCommand { OrderId = OrderId, Status = status, RestrictToStorefrontTransitions = restrictToStorefrontTransitions };
     }
 
     private CustomerOrder SetupOrder(string status)

@@ -83,15 +83,15 @@ public class ChangeOrderStatusMutationTests
         await ResolveAsync();
 
         _sentCommand.Should().NotBeNull();
-        _sentCommand.AllowAnyTransition.Should().BeFalse();
+        _sentCommand.RestrictToStorefrontTransitions.Should().BeTrue();
     }
 
     [Fact]
-    public async Task ChangeOrderStatus_RequirementNotMet_CannotSetAllowAnyTransitionFromInput()
+    public async Task ChangeOrderStatus_RequirementNotMet_InputCannotLiftRestriction()
     {
-        await ResolveAsync(allowAnyTransitionInInput: true);
+        await ResolveAsync(restrictInInput: false);
 
-        _sentCommand.AllowAnyTransition.Should().BeFalse();
+        _sentCommand.RestrictToStorefrontTransitions.Should().BeTrue();
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public class ChangeOrderStatusMutationTests
 
         await ResolveAsync();
 
-        _sentCommand.AllowAnyTransition.Should().BeTrue();
+        _sentCommand.RestrictToStorefrontTransitions.Should().BeFalse();
         _authorizationServiceMock.Verify(x => x.AuthorizeAsync(
             It.IsAny<ClaimsPrincipal>(),
             _order,
@@ -119,7 +119,7 @@ public class ChangeOrderStatusMutationTests
             .ReturnsAsync(succeeded ? AuthorizationResult.Success() : AuthorizationResult.Failed());
     }
 
-    private async Task<object> ResolveAsync(bool allowAnyTransitionInInput = false)
+    private async Task<object> ResolveAsync(bool restrictInInput = false)
     {
         var field = BuildSchema().Mutation.Fields.First(x => x.Name == "changeOrderStatus");
 
@@ -127,7 +127,7 @@ public class ChangeOrderStatusMutationTests
         {
             OrderId = OrderId,
             Status = "Cancelled",
-            AllowAnyTransition = allowAnyTransitionInInput,
+            RestrictToStorefrontTransitions = restrictInInput,
         };
 
         var serviceProviderMock = new Mock<IServiceProvider>();

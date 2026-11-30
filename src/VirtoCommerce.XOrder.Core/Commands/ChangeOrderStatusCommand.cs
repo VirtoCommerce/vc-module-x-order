@@ -8,11 +8,11 @@ namespace VirtoCommerce.XOrder.Core.Commands
         public string Status { get; set; }
 
         /// <summary>
-        /// Set by the server, not by the GraphQL input: true when the caller meets
-        /// CanChangeOrderStatusAuthorizationRequirement for the order (by default: an Administrator or a user with
-        /// the global order:update permission). Such callers may set any status from the Order.Status list
-        /// on orders they can access; other callers are limited to the storefront transitions.
+        /// When true, only the storefront status transitions are allowed (by default: New or Pending to Cancelled).
+        /// Not part of the GraphQL input: the changeOrderStatus mutation sets it to true for callers who do not meet
+        /// CanChangeOrderStatusAuthorizationRequirement for the order. Code that sends the command directly
+        /// leaves it false and can set any status from the Order.Status list.
         /// </summary>
-        public bool AllowAnyTransition { get; set; }
+        public bool RestrictToStorefrontTransitions { get; set; }
     }
 }
