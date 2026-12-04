@@ -60,18 +60,30 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
             aggregate.Order.InPayments.Should().ContainSingle(x => x.BillingAddress != null);
         }
 
-        public static TheoryData<string, ExpOrderPayment> ServerOwnedFields => new()
-        {
-            { "amount", new ExpOrderPayment { Id = Specified(PaymentId), Amount = Specified(0.01m) } },
-            { "price", new ExpOrderPayment { Id = Specified(PaymentId), Price = Specified(-500m) } },
-            { "currency", new ExpOrderPayment { Id = Specified(PaymentId), Currency = Specified("JPY") } },
-            { "outerId", new ExpOrderPayment { Id = Specified(PaymentId), OuterId = Specified("another-transaction") } },
-        };
-
         [Theory]
-        [MemberData(nameof(ServerOwnedFields))]
-        public async Task Handle_Storefront_ServerOwnedFieldInInput_Rejected(string _, ExpOrderPayment input)
+        [InlineData("amount")]
+        [InlineData("price")]
+        [InlineData("currency")]
+        [InlineData("outerId")]
+        public async Task Handle_Storefront_ServerOwnedFieldInInput_Rejected(string field)
         {
+            var input = new ExpOrderPayment { Id = Specified(PaymentId) };
+            switch (field)
+            {
+                case "amount":
+                    input.Amount = Specified(0.01m);
+                    break;
+                case "price":
+                    input.Price = Specified(-500m);
+                    break;
+                case "currency":
+                    input.Currency = Specified("JPY");
+                    break;
+                default:
+                    input.OuterId = Specified("another-transaction");
+                    break;
+            }
+
             var orderAggregate = GetOrderWithPayment(PaymentStatus.New);
 
             var act = () => Handle(orderAggregate, input);

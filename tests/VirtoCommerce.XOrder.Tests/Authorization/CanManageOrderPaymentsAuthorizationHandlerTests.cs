@@ -24,24 +24,31 @@ public class CanManageOrderPaymentsAuthorizationHandlerTests
 
     private static readonly CustomerOrder Order = new() { Id = "order-1", StoreId = "store-1" };
 
-    public static TheoryData<string, ClaimsPrincipal, bool> Users => new()
+    private static readonly Dictionary<string, ClaimsPrincipal> UsersByCase = new()
     {
-        { "administrator", User(new Claim(ClaimTypes.Role, PlatformConstants.Security.SystemRoles.Administrator)), true },
-        { "global order:update", User(new Claim(PlatformConstants.Security.Claims.PermissionClaimType, OrderPermissions.Update)), true },
-        { "store-scoped order:update", User(new Claim(PlatformConstants.Security.Claims.PermissionClaimType, ScopedOrderUpdate)), false },
-        { "storefront customer", User(), false },
-        {
-            "limited_permissions without order:update", User(
-                new Claim(PlatformConstants.Security.Claims.PermissionClaimType, OrderPermissions.Update),
-                new Claim(PlatformConstants.Security.Claims.LimitedPermissionsClaimType, "order:read")),
-            false
-        },
+        ["administrator"] = User(new Claim(ClaimTypes.Role, PlatformConstants.Security.SystemRoles.Administrator)),
+        ["global order:update"] = User(new Claim(PlatformConstants.Security.Claims.PermissionClaimType, OrderPermissions.Update)),
+        ["store-scoped order:update"] = User(new Claim(PlatformConstants.Security.Claims.PermissionClaimType, ScopedOrderUpdate)),
+        ["storefront customer"] = User(),
+        ["limited_permissions without order:update"] = User(
+            new Claim(PlatformConstants.Security.Claims.PermissionClaimType, OrderPermissions.Update),
+            new Claim(PlatformConstants.Security.Claims.LimitedPermissionsClaimType, "order:read")),
+    };
+
+    public static TheoryData<string, bool> Users => new()
+    {
+        { "administrator", true },
+        { "global order:update", true },
+        { "store-scoped order:update", false },
+        { "storefront customer", false },
+        { "limited_permissions without order:update", false },
     };
 
     [Theory]
     [MemberData(nameof(Users))]
-    public async Task Handler_DecidesByPermission(string _, ClaimsPrincipal user, bool expected)
+    public async Task Handler_DecidesByPermission(string userCase, bool expected)
     {
+        var user = UsersByCase[userCase];
         var context = new AuthorizationHandlerContext([new CanManageOrderPaymentsAuthorizationRequirement()], user, Order);
 
         await new CanManageOrderPaymentsAuthorizationHandler().HandleAsync(context);
@@ -51,8 +58,9 @@ public class CanManageOrderPaymentsAuthorizationHandlerTests
 
     [Theory]
     [MemberData(nameof(Users))]
-    public async Task RegisteredPipeline_DecidesByPermission(string _, ClaimsPrincipal user, bool expected)
+    public async Task RegisteredPipeline_DecidesByPermission(string userCase, bool expected)
     {
+        var user = UsersByCase[userCase];
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddAuthorizationCore();

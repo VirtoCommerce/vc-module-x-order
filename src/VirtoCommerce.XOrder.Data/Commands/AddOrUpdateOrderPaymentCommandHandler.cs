@@ -86,27 +86,16 @@ namespace VirtoCommerce.XOrder.Data.Commands
             var isNewPayment = payment == null;
             payment = request.Payment.MapTo(payment);
 
-            var criteria = new PaymentMethodsSearchCriteria
-            {
-                IsActive = true,
-                StoreId = orderAggregate.Order.StoreId,
-            };
-
-            if (!string.IsNullOrEmpty(payment.GatewayCode))
-            {
-                criteria.Codes = new List<string> { payment.GatewayCode };
-            }
-
-            var result = await _paymentMethodsSearchService.SearchAsync(criteria);
+            var availablePaymentMethods = await GetAvailablePaymentMethodsAsync(orderAggregate.Order, payment.GatewayCode);
 
             if (request.RestrictToStorefrontRules)
             {
-                SetServerOwnedValues(orderAggregate.Order, payment, isNewPayment, previousGatewayCode, result.Results);
+                SetServerOwnedValues(orderAggregate.Order, payment, isNewPayment, previousGatewayCode, availablePaymentMethods);
             }
 
-            await orderAggregate.AddPaymentAsync(payment, result.Results);
+            await orderAggregate.AddPaymentAsync(payment, availablePaymentMethods);
 
-            if (request.RestrictToStorefrontRules && (isNewPayment || IsGatewayChanged(previousGatewayCode, payment)))
+            if (request.RestrictToStorefrontRules && IsRepriced(isNewPayment, previousGatewayCode, payment))
             {
                 SetPaymentAmount(orderAggregate.Order, payment);
             }
@@ -183,7 +172,7 @@ namespace VirtoCommerce.XOrder.Data.Commands
         {
             payment.Currency = order.Currency;
 
-            if (isNewPayment || IsGatewayChanged(previousGatewayCode, payment))
+            if (IsRepriced(isNewPayment, previousGatewayCode, payment))
             {
                 var paymentMethod = availablePaymentMethods?.FirstOrDefault(x => x.Code.EqualsIgnoreCase(payment.GatewayCode));
                 payment.Price = paymentMethod?.Price ?? 0m;
@@ -212,6 +201,32 @@ namespace VirtoCommerce.XOrder.Data.Commands
         protected virtual bool IsActivePayment(PaymentIn payment)
         {
             return !payment.IsCancelled && !InactivePaymentStatuses.Contains(GetPaymentStatus(payment));
+        }
+
+        /// <summary>
+        /// Active payment methods of the order's store; only the method with <paramref name="gatewayCode"/> when it is set.
+        /// </summary>
+        protected virtual async Task<IList<PaymentMethod>> GetAvailablePaymentMethodsAsync(CustomerOrder order, string gatewayCode)
+        {
+            var criteria = new PaymentMethodsSearchCriteria
+            {
+                IsActive = true,
+                StoreId = order.StoreId,
+            };
+
+            if (!string.IsNullOrEmpty(gatewayCode))
+            {
+                criteria.Codes = new List<string> { gatewayCode };
+            }
+
+            var result = await _paymentMethodsSearchService.SearchAsync(criteria);
+
+            return result.Results;
+        }
+
+        private static bool IsRepriced(bool isNewPayment, string previousGatewayCode, PaymentIn payment)
+        {
+            return isNewPayment || IsGatewayChanged(previousGatewayCode, payment);
         }
 
         private static bool IsGatewayChanged(string previousGatewayCode, PaymentIn payment)

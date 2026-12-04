@@ -39,18 +39,19 @@ public class PurchasedProductsMiddlewareTests
         ClaimsPrincipalExtensions.UserIdClaimTypes = ["name"];
     }
 
-    public static TheoryData<string, ClaimsPrincipal, string, bool> Cases => new()
+    public static TheoryData<string, string, bool> Cases => new()
     {
-        { "own purchases", Caller(), CallerId, true },
-        { "another user's purchases", Caller(), VictimId, false },
-        { "anonymous caller", new ClaimsPrincipal(new ClaimsIdentity()), VictimId, false },
-        { "administrator", Caller(new Claim(ClaimTypes.Role, PlatformConstants.Security.SystemRoles.Administrator)), VictimId, true },
+        { "customer", CallerId, true },
+        { "customer", VictimId, false },
+        { "anonymous", VictimId, false },
+        { "administrator", VictimId, true },
     };
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public async Task EvalProductIsPurchased_ReadsOnlyAllowedPurchaseHistory(string _, ClaimsPrincipal caller, string queryUserId, bool expected)
+    public async Task EvalProductIsPurchased_ReadsOnlyAllowedPurchaseHistory(string callerCase, string queryUserId, bool expected)
     {
+        var caller = GetCaller(callerCase);
         var purchasedProductsServiceMock = new Mock<IPurchasedProductsService>();
         purchasedProductsServiceMock
             .Setup(x => x.GetPurchasedProductsAsync(It.IsAny<PurchasedProductsRequest>()))
@@ -81,8 +82,9 @@ public class PurchasedProductsMiddlewareTests
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public async Task EvalPurchasedBeforeFilter_FiltersOnlyByAllowedPurchaseHistory(string _, ClaimsPrincipal caller, string builderUserId, bool expected)
+    public async Task EvalPurchasedBeforeFilter_FiltersOnlyByAllowedPurchaseHistory(string callerCase, string builderUserId, bool expected)
     {
+        var caller = GetCaller(callerCase);
         var builder = new IndexSearchRequestBuilder()
             .WithStoreId(StoreId)
             .WithUserId(builderUserId)
@@ -106,6 +108,16 @@ public class PurchasedProductsMiddlewareTests
             purchasedFilter.Should().BeNull();
             termFilters.Should().Contain(x => x.FieldName == "isPurchased");
         }
+    }
+
+    private static ClaimsPrincipal GetCaller(string callerCase)
+    {
+        return callerCase switch
+        {
+            "customer" => Caller(),
+            "administrator" => Caller(new Claim(ClaimTypes.Role, PlatformConstants.Security.SystemRoles.Administrator)),
+            _ => new ClaimsPrincipal(new ClaimsIdentity()),
+        };
     }
 
     private static ClaimsPrincipal Caller(params Claim[] claims)
