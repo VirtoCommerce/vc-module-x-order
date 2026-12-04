@@ -6,10 +6,12 @@ using GraphQL.Resolvers;
 using GraphQL.Types;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.DependencyInjection;
 using VirtoCommerce.CoreModule.Core.Currency;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.Platform.Core.Common;
+using VirtoCommerce.Platform.Core.DistributedLock;
 using VirtoCommerce.Platform.Core.Settings;
 using VirtoCommerce.Xapi.Core.Extensions;
 using VirtoCommerce.Xapi.Core.Helpers;
@@ -117,7 +119,11 @@ namespace VirtoCommerce.XOrder.Data.Schemas
                                 var createAnonymousOrderEnabled = cartAggregate.Store.Settings.GetValue<bool>(XOrderSettings.CreateAnonymousOrder);
                                 await AuthorizeAsync(context, cartAggregate.Cart, allowAnonymous: createAnonymousOrderEnabled);
 
-                                var response = (CustomerOrderAggregate)await context.GetMediator().Send(context.GetArgument(type, _commandName));
+                                // One order per cart at a time: a parallel request waits, then fails cart validation because the cart was emptied.
+                                var distributedLock = context.RequestServices.GetRequiredService<IDistributedLock>();
+                                await using var lockHandle = await distributedLock.AcquireForGraphQLAsync(GetCreateOrderFromCartLockKey(command.CartId), context);
+
+                                var response = await context.GetMediator().Send(command);
                                 context.SetExpandedObjectGraph(response);
                                 return response;
                             })
@@ -229,7 +235,15 @@ namespace VirtoCommerce.XOrder.Data.Schemas
                             {
                                 var type = GenericTypeHelper.GetActualType<AddOrUpdateOrderPaymentCommand>();
                                 var command = (AddOrUpdateOrderPaymentCommand)context.GetArgument(type, _commandName);
-                                await CheckAuthAsync(context, command.OrderId);
+                                var order = await CheckAuthAsync(context, command.OrderId);
+
+                                // Users who meet CanManageOrderPaymentsAuthorizationRequirement manage payments freely; other users get the storefront payment rules.
+                                var managePaymentsResult = await _authorizationService.AuthorizeAsync(context.GetCurrentPrincipal(), order, new CanManageOrderPaymentsAuthorizationRequirement());
+                                command.RestrictToStorefrontRules = !managePaymentsResult.Succeeded;
+
+                                // One payment change per order at a time, so the storefront payment rules are checked against the latest order.
+                                var distributedLock = context.RequestServices.GetRequiredService<IDistributedLock>();
+                                await using var lockHandle = await distributedLock.AcquireForGraphQLAsync($"{nameof(AddOrUpdateOrderPaymentCommand)}:{command.OrderId}", context);
 
                                 var response = await context.GetMediator().Send(command);
 
@@ -259,6 +273,11 @@ namespace VirtoCommerce.XOrder.Data.Schemas
             context.SetCurrencies(allCurrencies, query.CultureName);
 
             return new PagedConnection<PaymentIn>(response.Results, query.Skip, query.Take, response.TotalCount);
+        }
+
+        private static string GetCreateOrderFromCartLockKey(string cartId)
+        {
+            return $"{nameof(CreateOrderFromCartCommand)}:{cartId}";
         }
 
         private async Task<CustomerOrder> CheckAuthAsync(IResolveFieldContext context, string orderId, bool allowAnonymous = true)

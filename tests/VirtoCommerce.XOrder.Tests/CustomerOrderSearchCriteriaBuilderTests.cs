@@ -1,5 +1,7 @@
 using FluentAssertions;
+using GraphQL;
 using Moq;
+using VirtoCommerce.SearchModule.Core.Model;
 using VirtoCommerce.SearchModule.Core.Services;
 using VirtoCommerce.XOrder.Data.Services;
 using Xunit;
@@ -38,5 +40,56 @@ public class CustomerOrderSearchCriteriaBuilderTests
         {
             criteria.Keyword.Should().NotContain("the-buyer").And.NotContain("the-org");
         }
+    }
+
+    // The order search drops every filter whose field name is a prefix of the facet field name, so a facet on a scope
+    // field would aggregate over all customers' or organizations' orders.
+    [Theory]
+    [InlineData("customerid")]
+    [InlineData("CustomerId")]
+    [InlineData("customeridx")]
+    [InlineData("status organizationid")]
+    public void ParseFacets_ScopeFieldAsTermFacet_Rejected(string facet)
+    {
+        var builder = new CustomerOrderSearchCriteriaBuilder(ParserReturning(facet));
+
+        var act = () => builder.ParseFacets(facet);
+
+        act.Should().Throw<ExecutionError>();
+        builder.Build().Facet.Should().BeNull();
+    }
+
+    [Fact]
+    public void ParseFacets_ScopeFieldAsRangeFacet_Rejected()
+    {
+        var parser = ParserReturning(keyword: null, new RangeFilter { FieldName = "organizationid", Values = [] });
+
+        var act = () => new CustomerOrderSearchCriteriaBuilder(parser).ParseFacets("organizationid:[a TO z]");
+
+        act.Should().Throw<ExecutionError>();
+    }
+
+    [Theory]
+    [InlineData("status")]
+    [InlineData("status currency storeid")]
+    [InlineData("customername")]
+    public void ParseFacets_OtherFields_Allowed(string facet)
+    {
+        var criteria = new CustomerOrderSearchCriteriaBuilder(ParserReturning(facet))
+            .ParseFacets(facet)
+            .WithCustomerId("the-buyer")
+            .Build();
+
+        criteria.Facet.Should().Be(facet);
+    }
+
+    private static ISearchPhraseParser ParserReturning(string keyword, params IFilter[] filters)
+    {
+        var parserMock = new Mock<ISearchPhraseParser>();
+        parserMock
+            .Setup(x => x.Parse(It.IsAny<string>()))
+            .Returns(new SearchPhraseParseResult { Keyword = keyword, Filters = [.. filters] });
+
+        return parserMock.Object;
     }
 }
