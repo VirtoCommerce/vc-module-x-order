@@ -18,12 +18,14 @@ using VirtoCommerce.XCatalog.Core.Models;
 using VirtoCommerce.XCatalog.Core.Queries;
 using VirtoCommerce.XCatalog.Data.Index;
 using VirtoCommerce.XOrder.Data.Middlewares;
+using VirtoCommerce.XOrder.Tests.Helpers;
 using Xunit;
 using static VirtoCommerce.OrdersModule.Core.ModuleConstants;
 using OrderSettings = VirtoCommerce.OrdersModule.Core.ModuleConstants.Settings.General;
 
 namespace VirtoCommerce.XOrder.Tests.Middlewares;
 
+[Collection(UserIdClaimTypesCollection.Name)]
 public class PurchasedProductsMiddlewareTests
 {
     private const string StoreId = "store-1";
@@ -31,6 +33,11 @@ public class PurchasedProductsMiddlewareTests
     private const string VictimId = "victim";
     private const string ProductId = "product-1";
 
+
+    public PurchasedProductsMiddlewareTests()
+    {
+        ClaimsPrincipalExtensions.UserIdClaimTypes = ["name"];
+    }
 
     public static IEnumerable<object[]> Cases =>
     [
@@ -103,8 +110,7 @@ public class PurchasedProductsMiddlewareTests
 
     private static ClaimsPrincipal Caller(params Claim[] claims)
     {
-        // Other test classes change the static ClaimsPrincipalExtensions.UserIdClaimTypes, so carry the id in every claim type it may use.
-        return new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, CallerId), new Claim("name", CallerId), new Claim("sub", CallerId), .. claims], "Bearer"));
+        return new ClaimsPrincipal(new ClaimsIdentity([new Claim("name", CallerId), .. claims], "Bearer"));
     }
 
     private static IHttpContextAccessor Accessor(ClaimsPrincipal user)

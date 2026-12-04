@@ -11,10 +11,12 @@ using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.XOrder.Core.Queries;
 using VirtoCommerce.XOrder.Data.Authorization;
+using VirtoCommerce.XOrder.Tests.Helpers;
 using Xunit;
 
 namespace VirtoCommerce.XOrder.Tests.Authorization
 {
+    [Collection(UserIdClaimTypesCollection.Name)]
     public class OrderAuthorizationTests
     {
         private readonly Mock<IMemberService> _memberServiceMock;
