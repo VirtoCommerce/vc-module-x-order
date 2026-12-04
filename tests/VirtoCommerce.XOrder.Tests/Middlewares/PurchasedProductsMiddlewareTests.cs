@@ -39,13 +39,13 @@ public class PurchasedProductsMiddlewareTests
         ClaimsPrincipalExtensions.UserIdClaimTypes = ["name"];
     }
 
-    public static IEnumerable<object[]> Cases =>
-    [
-        ["own purchases", Caller(), CallerId, true],
-        ["another user's purchases", Caller(), VictimId, false],
-        ["anonymous caller", new ClaimsPrincipal(new ClaimsIdentity()), VictimId, false],
-        ["administrator", Caller(new Claim(ClaimTypes.Role, PlatformConstants.Security.SystemRoles.Administrator)), VictimId, true],
-    ];
+    public static TheoryData<string, ClaimsPrincipal, string, bool> Cases => new()
+    {
+        { "own purchases", Caller(), CallerId, true },
+        { "another user's purchases", Caller(), VictimId, false },
+        { "anonymous caller", new ClaimsPrincipal(new ClaimsIdentity()), VictimId, false },
+        { "administrator", Caller(new Claim(ClaimTypes.Role, PlatformConstants.Security.SystemRoles.Administrator)), VictimId, true },
+    };
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -113,7 +113,7 @@ public class PurchasedProductsMiddlewareTests
         return new ClaimsPrincipal(new ClaimsIdentity([new Claim("name", CallerId), .. claims], "Bearer"));
     }
 
-    private static IHttpContextAccessor Accessor(ClaimsPrincipal user)
+    private static HttpContextAccessor Accessor(ClaimsPrincipal user)
     {
         return new HttpContextAccessor { HttpContext = new DefaultHttpContext { User = user } };
     }

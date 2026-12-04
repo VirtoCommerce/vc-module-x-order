@@ -26,7 +26,7 @@ public class EvalProductIsPurchasedMiddleware : IAsyncMiddleware<SearchProductRe
         _httpContextAccessor = httpContextAccessor;
     }
 
-    [Obsolete("Use the constructor with IHttpContextAccessor. Without it, purchased products are not evaluated.")]
+    [Obsolete("Use the constructor with IHttpContextAccessor. Without it, purchased products are not evaluated.", DiagnosticId = "VC0015", UrlFormat = "https://docs.virtocommerce.org/products/products-virto3-versions")]
     public EvalProductIsPurchasedMiddleware(IPurchasedProductsService purchasedBeforeService, IStoreService storeService)
         : this(purchasedBeforeService, storeService, httpContextAccessor: null)
     {
@@ -55,7 +55,7 @@ public class EvalProductIsPurchasedMiddleware : IAsyncMiddleware<SearchProductRe
         var responseGroup = EnumUtility.SafeParse(query.GetResponseGroup(), ExpProductResponseGroup.None);
 
         if (responseGroup.HasFlag(ExpProductResponseGroup.LoadPurchased) && productIds.Length != 0 &&
-            PurchasedProductsAccess.CanReadPurchasedProducts(_httpContextAccessor, query.UserId))
+            CanReadPurchasedProducts(query.UserId))
         {
             var critieria = AbstractTypeFactory<PurchasedProductsRequest>.TryCreateInstance();
             critieria.UserId = query.UserId;
@@ -74,5 +74,13 @@ public class EvalProductIsPurchasedMiddleware : IAsyncMiddleware<SearchProductRe
         }
 
         await next(parameter);
+    }
+
+    /// <summary>
+    /// Whether the request may read the purchase history of <paramref name="userId"/>: by default the signed-in user's own, or anyone's for an Administrator.
+    /// </summary>
+    protected virtual bool CanReadPurchasedProducts(string userId)
+    {
+        return PurchasedProductsAccess.CanReadPurchasedProducts(_httpContextAccessor, userId);
     }
 }

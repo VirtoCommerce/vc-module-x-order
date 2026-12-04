@@ -38,18 +38,35 @@ namespace VirtoCommerce.XOrder.Data.Commands
         /// </summary>
         protected static readonly IReadOnlyList<string> ClosedOrderStatuses = Array.AsReadOnly([OrderStatus.Cancelled, OrderStatus.Completed]);
 
+        /// <summary>
+        /// Payment statuses that no longer cover any part of the order.
+        /// </summary>
+        protected static readonly IReadOnlyList<PaymentStatus> InactivePaymentStatuses = Array.AsReadOnly([PaymentStatus.Cancelled, PaymentStatus.Voided, PaymentStatus.Refunded, PaymentStatus.Declined, PaymentStatus.Error]);
+
         private readonly ICustomerOrderAggregateRepository _customerOrderAggregateRepository;
         private readonly ICustomerOrderService _customerOrderService;
         private readonly IPaymentMethodsSearchService _paymentMethodsSearchService;
+        private readonly ICustomerOrderTotalsCalculator _totalsCalculator;
 
         public AddOrUpdateOrderPaymentCommandHandler(
             ICustomerOrderAggregateRepository customerOrderAggregateRepository,
             ICustomerOrderService customerOrderService,
-            IPaymentMethodsSearchService paymentMethodsSearchService)
+            IPaymentMethodsSearchService paymentMethodsSearchService,
+            ICustomerOrderTotalsCalculator totalsCalculator)
         {
             _customerOrderAggregateRepository = customerOrderAggregateRepository;
             _customerOrderService = customerOrderService;
             _paymentMethodsSearchService = paymentMethodsSearchService;
+            _totalsCalculator = totalsCalculator;
+        }
+
+        [Obsolete("Use the constructor with ICustomerOrderTotalsCalculator. Without it, a storefront payment amount is taken from the order total before the new payment fee is added.", DiagnosticId = "VC0015", UrlFormat = "https://docs.virtocommerce.org/products/products-virto3-versions")]
+        public AddOrUpdateOrderPaymentCommandHandler(
+            ICustomerOrderAggregateRepository customerOrderAggregateRepository,
+            ICustomerOrderService customerOrderService,
+            IPaymentMethodsSearchService paymentMethodsSearchService)
+            : this(customerOrderAggregateRepository, customerOrderService, paymentMethodsSearchService, totalsCalculator: null)
+        {
         }
 
         public virtual async Task<CustomerOrderAggregate> Handle(AddOrUpdateOrderPaymentCommand request, CancellationToken cancellationToken)
@@ -89,6 +106,11 @@ namespace VirtoCommerce.XOrder.Data.Commands
 
             await orderAggregate.AddPaymentAsync(payment, result.Results);
 
+            if (request.RestrictToStorefrontRules && (isNewPayment || IsGatewayChanged(previousGatewayCode, payment)))
+            {
+                SetPaymentAmount(orderAggregate.Order, payment);
+            }
+
             if (!request.Payment.DynamicProperties.IsNullOrEmpty())
             {
                 await orderAggregate.UpdatePaymentDynamicProperties(paymentId, request.Payment.DynamicProperties);
@@ -105,7 +127,7 @@ namespace VirtoCommerce.XOrder.Data.Commands
         /// </summary>
         protected virtual void ValidateStorefrontRequest(CustomerOrder order, PaymentIn existingPayment, ExpOrderPayment input)
         {
-            if (IsSpecified(input.Amount) || IsSpecified(input.Price) || IsSpecified(input.Currency) || IsSpecified(input.OuterId))
+            if (HasServerOwnedValues(input))
             {
                 throw ValidationError("The payment amount, price, currency and outer ID are set by the server and cannot be changed.");
             }
@@ -117,15 +139,31 @@ namespace VirtoCommerce.XOrder.Data.Commands
 
             if (existingPayment != null)
             {
-                var paymentStatus = GetPaymentStatus(existingPayment);
-                if (!StorefrontEditablePaymentStatuses.Contains(paymentStatus))
-                {
-                    throw ValidationError($"A payment in the '{paymentStatus}' status cannot be changed.");
-                }
-
-                return;
+                ValidateStorefrontPaymentUpdate(existingPayment);
             }
+            else
+            {
+                ValidateStorefrontPaymentAddition(order, input);
+            }
+        }
 
+        /// <summary>
+        /// Only New or Custom payments can be changed under the storefront rules.
+        /// </summary>
+        protected virtual void ValidateStorefrontPaymentUpdate(PaymentIn existingPayment)
+        {
+            var paymentStatus = GetPaymentStatus(existingPayment);
+            if (!StorefrontEditablePaymentStatuses.Contains(paymentStatus))
+            {
+                throw ValidationError($"A payment in the '{paymentStatus}' status cannot be changed.");
+            }
+        }
+
+        /// <summary>
+        /// A new payment cannot reuse an id that is not in the order and cannot exceed <see cref="MaxStorefrontPaymentsPerOrder"/>.
+        /// </summary>
+        protected virtual void ValidateStorefrontPaymentAddition(CustomerOrder order, ExpOrderPayment input)
+        {
             if (!string.IsNullOrEmpty(input.Id?.Value))
             {
                 throw ValidationError($"Payment does not exist, ID: '{input.Id.Value}'");
@@ -145,17 +183,40 @@ namespace VirtoCommerce.XOrder.Data.Commands
         {
             payment.Currency = order.Currency;
 
-            if (isNewPayment)
-            {
-                payment.Sum = order.Total;
-            }
-
-            if (isNewPayment || !string.Equals(previousGatewayCode, payment.GatewayCode, StringComparison.OrdinalIgnoreCase))
+            if (isNewPayment || IsGatewayChanged(previousGatewayCode, payment))
             {
                 var paymentMethod = availablePaymentMethods?.FirstOrDefault(x => x.Code.EqualsIgnoreCase(payment.GatewayCode));
                 payment.Price = paymentMethod?.Price ?? 0m;
                 payment.DiscountAmount = paymentMethod?.DiscountAmount ?? 0m;
             }
+        }
+
+        /// <summary>
+        /// Sets the amount of a new or re-priced storefront payment to what is left to pay: the order total, recalculated
+        /// with the payment fee, minus the amounts of the order's other active payments.
+        /// </summary>
+        protected virtual void SetPaymentAmount(CustomerOrder order, PaymentIn payment)
+        {
+            _totalsCalculator?.CalculateTotals(order);
+
+            var otherPaymentsSum = order.InPayments
+                .Where(x => !ReferenceEquals(x, payment) && IsActivePayment(x))
+                .Sum(x => x.Sum);
+
+            payment.Sum = Math.Max(0m, order.Total - otherPaymentsSum);
+        }
+
+        /// <summary>
+        /// False for payments that no longer cover any part of the order: cancelled, voided, refunded, declined or failed.
+        /// </summary>
+        protected virtual bool IsActivePayment(PaymentIn payment)
+        {
+            return !payment.IsCancelled && !InactivePaymentStatuses.Contains(GetPaymentStatus(payment));
+        }
+
+        private static bool IsGatewayChanged(string previousGatewayCode, PaymentIn payment)
+        {
+            return !string.Equals(previousGatewayCode, payment.GatewayCode, StringComparison.OrdinalIgnoreCase);
         }
 
         protected virtual bool IsOrderClosed(CustomerOrder order)
@@ -171,6 +232,11 @@ namespace VirtoCommerce.XOrder.Data.Commands
             return string.IsNullOrEmpty(payment.Status)
                 ? payment.PaymentStatus
                 : EnumUtility.SafeParse(payment.Status, PaymentStatus.Custom);
+        }
+
+        private static bool HasServerOwnedValues(ExpOrderPayment input)
+        {
+            return IsSpecified(input.Amount) || IsSpecified(input.Price) || IsSpecified(input.Currency) || IsSpecified(input.OuterId);
         }
 
         private static bool IsSpecified<T>(Optional<T> value)

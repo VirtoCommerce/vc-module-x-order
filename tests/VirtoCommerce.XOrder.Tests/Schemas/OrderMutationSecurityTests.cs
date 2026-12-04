@@ -97,6 +97,17 @@ public class OrderMutationSecurityTests
     }
 
     [Fact]
+    public async Task AddOrUpdateOrderPayment_ChangesPaymentUnderOrderLock()
+    {
+        await ResolveAsync("addOrUpdateOrderPayment", NewPaymentCommand(restrictInInput: false));
+
+        _events.Should().Equal(
+            $"acquire:{nameof(AddOrUpdateOrderPaymentCommand)}:{OrderId}",
+            $"send:{nameof(AddOrUpdateOrderPaymentCommand)}",
+            "release");
+    }
+
+    [Fact]
     public async Task AddOrUpdateOrderPayment_NoAccessToOrder_CommandNotSent()
     {
         SetupRequirement<CanAccessOrderAuthorizationRequirement>(succeeded: false);
@@ -171,7 +182,7 @@ public class OrderMutationSecurityTests
         return await field.Resolver!.ResolveAsync(contextMock.Object);
     }
 
-    private ISchema BuildSchema()
+    private Schema BuildSchema()
     {
         var orderServiceMock = new Mock<ICustomerOrderService>();
         orderServiceMock

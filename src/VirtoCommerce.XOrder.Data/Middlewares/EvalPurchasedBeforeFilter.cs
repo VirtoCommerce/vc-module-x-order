@@ -19,7 +19,7 @@ public class EvalPurchasedBeforeFilter : IAsyncMiddleware<IndexSearchRequestBuil
         _httpContextAccessor = httpContextAccessor;
     }
 
-    [Obsolete("Use the constructor with IHttpContextAccessor. Without it, the isPurchased filter matches no products.")]
+    [Obsolete("Use the constructor with IHttpContextAccessor. Without it, the isPurchased filter matches no products.", DiagnosticId = "VC0015", UrlFormat = "https://docs.virtocommerce.org/products/products-virto3-versions")]
     public EvalPurchasedBeforeFilter()
     {
         // Kept for derived classes built against the parameterless constructor; no caller access, so no purchase history is read.
@@ -28,7 +28,7 @@ public class EvalPurchasedBeforeFilter : IAsyncMiddleware<IndexSearchRequestBuil
     public async Task Run(IndexSearchRequestBuilder parameter, Func<IndexSearchRequestBuilder, Task> next)
     {
         // Without access to the user's purchase history, the isPurchased filter stays as is and matches no products.
-        if (PurchasedProductsAccess.CanReadPurchasedProducts(_httpContextAccessor, parameter.UserId) && !string.IsNullOrEmpty(parameter.StoreId) &&
+        if (CanReadPurchasedProducts(parameter.UserId) && !string.IsNullOrEmpty(parameter.StoreId) &&
            parameter.Filter is AndFilter andFilter && !andFilter.ChildFilters.IsNullOrEmpty())
         {
             var purchasedBeforeFilter = andFilter.ChildFilters.OfType<TermFilter>().FirstOrDefault(x => x.FieldName == "isPurchased");
@@ -46,6 +46,14 @@ public class EvalPurchasedBeforeFilter : IAsyncMiddleware<IndexSearchRequestBuil
         }
 
         await next(parameter);
+    }
+
+    /// <summary>
+    /// Whether the request may filter by the purchase history of <paramref name="userId"/>: by default the signed-in user's own, or anyone's for an Administrator.
+    /// </summary>
+    protected virtual bool CanReadPurchasedProducts(string userId)
+    {
+        return PurchasedProductsAccess.CanReadPurchasedProducts(_httpContextAccessor, userId);
     }
 
     private static void UpdateAggregations(IndexSearchRequestBuilder parameter, AndFilter andFilter, string filterName)

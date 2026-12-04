@@ -123,7 +123,7 @@ namespace VirtoCommerce.XOrder.Data.Schemas
                                 var distributedLock = context.RequestServices.GetRequiredService<IDistributedLock>();
                                 await using var lockHandle = await distributedLock.AcquireForGraphQLAsync(GetCreateOrderFromCartLockKey(command.CartId), context);
 
-                                var response = (CustomerOrderAggregate)await context.GetMediator().Send(command);
+                                var response = await context.GetMediator().Send(command);
                                 context.SetExpandedObjectGraph(response);
                                 return response;
                             })
@@ -240,6 +240,10 @@ namespace VirtoCommerce.XOrder.Data.Schemas
                                 // Users who meet CanManageOrderPaymentsAuthorizationRequirement manage payments freely; other users get the storefront payment rules.
                                 var managePaymentsResult = await _authorizationService.AuthorizeAsync(context.GetCurrentPrincipal(), order, new CanManageOrderPaymentsAuthorizationRequirement());
                                 command.RestrictToStorefrontRules = !managePaymentsResult.Succeeded;
+
+                                // One payment change per order at a time, so the storefront payment rules are checked against the latest order.
+                                var distributedLock = context.RequestServices.GetRequiredService<IDistributedLock>();
+                                await using var lockHandle = await distributedLock.AcquireForGraphQLAsync($"{nameof(AddOrUpdateOrderPaymentCommand)}:{command.OrderId}", context);
 
                                 var response = await context.GetMediator().Send(command);
 

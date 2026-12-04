@@ -60,13 +60,13 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
             aggregate.Order.InPayments.Should().ContainSingle(x => x.BillingAddress != null);
         }
 
-        public static IEnumerable<object[]> ServerOwnedFields =>
-        [
-            ["amount", new ExpOrderPayment { Id = Specified(PaymentId), Amount = Specified(0.01m) }],
-            ["price", new ExpOrderPayment { Id = Specified(PaymentId), Price = Specified(-500m) }],
-            ["currency", new ExpOrderPayment { Id = Specified(PaymentId), Currency = Specified("JPY") }],
-            ["outerId", new ExpOrderPayment { Id = Specified(PaymentId), OuterId = Specified("another-transaction") }],
-        ];
+        public static TheoryData<string, ExpOrderPayment> ServerOwnedFields => new()
+        {
+            { "amount", new ExpOrderPayment { Id = Specified(PaymentId), Amount = Specified(0.01m) } },
+            { "price", new ExpOrderPayment { Id = Specified(PaymentId), Price = Specified(-500m) } },
+            { "currency", new ExpOrderPayment { Id = Specified(PaymentId), Currency = Specified("JPY") } },
+            { "outerId", new ExpOrderPayment { Id = Specified(PaymentId), OuterId = Specified("another-transaction") } },
+        };
 
         [Theory]
         [MemberData(nameof(ServerOwnedFields))]
@@ -153,7 +153,7 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
             payment.GatewayCode.Should().Be(NewGatewayCode);
             payment.Price.Should().Be(7m);
             payment.Currency.Should().Be(orderAggregate.Order.Currency);
-            payment.Sum.Should().Be(100m);
+            payment.Sum.Should().Be(104m);
             _customerOrderServiceMock.Verify(x => x.SaveChangesAsync(It.IsAny<IList<CustomerOrder>>()), Times.Once);
         }
 
@@ -170,15 +170,31 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
         }
 
         [Fact]
-        public async Task Handle_Storefront_NewPayment_AmountIsOrderTotal()
+        public async Task Handle_Storefront_ChangeMethod_AmountFollowsRecalculatedTotal()
         {
+            // Items 97 + old fee 3 = 100; the new method's fee is 7, so the order total becomes 104.
             var orderAggregate = GetOrderWithPayment(PaymentStatus.New);
-            orderAggregate.Order.Total = 250m;
+
+            var result = await Handle(orderAggregate, new ExpOrderPayment { Id = Specified(PaymentId), PaymentGatewayCode = Specified(NewGatewayCode) });
+
+            result.Order.Total.Should().Be(104m);
+            result.Order.InPayments.Single().Sum.Should().Be(104m);
+        }
+
+        [Theory]
+        [InlineData(PaymentStatus.Paid, 60, 47)]
+        [InlineData(PaymentStatus.Cancelled, 60, 107)]
+        [InlineData(PaymentStatus.Voided, 60, 107)]
+        public async Task Handle_Storefront_NewPayment_AmountIsWhatIsLeftToPay(PaymentStatus otherPaymentStatus, decimal otherPaymentSum, decimal expectedSum)
+        {
+            // Items 97 + existing fee 3 + new fee 7 = 107.
+            var orderAggregate = GetOrderWithPayment(otherPaymentStatus);
+            orderAggregate.Order.InPayments.Single().Sum = otherPaymentSum;
 
             var result = await Handle(orderAggregate, new ExpOrderPayment { PaymentGatewayCode = Specified(NewGatewayCode) });
 
             var payment = result.Order.InPayments.Single(x => x.Id != PaymentId);
-            payment.Sum.Should().Be(250m);
+            payment.Sum.Should().Be(expectedSum);
             payment.Price.Should().Be(7m);
             payment.Currency.Should().Be(orderAggregate.Order.Currency);
         }
@@ -251,7 +267,13 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
                     return new PaymentMethodsSearchResult { TotalCount = results.Count, Results = results };
                 });
 
-            return new AddOrUpdateOrderPaymentCommandHandler(orderAggregateRepositoryMock.Object, _customerOrderServiceMock.Object, paymentMethodsSearchServiceMock.Object);
+            // The order total is 97 for the items plus the fees of the payments.
+            var totalsCalculatorMock = new Mock<ICustomerOrderTotalsCalculator>();
+            totalsCalculatorMock
+                .Setup(x => x.CalculateTotals(It.IsAny<CustomerOrder>()))
+                .Callback<CustomerOrder>(order => order.Total = 97m + order.InPayments.Sum(x => x.Price));
+
+            return new AddOrUpdateOrderPaymentCommandHandler(orderAggregateRepositoryMock.Object, _customerOrderServiceMock.Object, paymentMethodsSearchServiceMock.Object, totalsCalculatorMock.Object);
         }
 
         private static Optional<T> Specified<T>(T value) => new(value, isSpecified: true);
