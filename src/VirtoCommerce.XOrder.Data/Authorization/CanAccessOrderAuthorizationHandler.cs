@@ -83,6 +83,12 @@ namespace VirtoCommerce.XOrder.Data.Authorization
                 {
                     var currentUserId = GetCurrentUserId(context);
                     result = cart.CustomerId == currentUserId || currentUserId == null && cart.IsAnonymous;
+
+                    // The order is filed under the cart's organization, so the user must still be an unlocked member of it.
+                    if (result && currentUserId != null && !string.IsNullOrEmpty(cart.OrganizationId))
+                    {
+                        result = await IsCustomerOrganization(context, cart.OrganizationId);
+                    }
                 }
             }
 

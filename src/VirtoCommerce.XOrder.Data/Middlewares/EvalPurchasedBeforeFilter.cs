@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Http;
 using PipelineNet.Middleware;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.SearchModule.Core.Model;
@@ -11,9 +12,23 @@ namespace VirtoCommerce.XOrder.Data.Middlewares;
 
 public class EvalPurchasedBeforeFilter : IAsyncMiddleware<IndexSearchRequestBuilder>
 {
+    private readonly IHttpContextAccessor _httpContextAccessor;
+
+    public EvalPurchasedBeforeFilter(IHttpContextAccessor httpContextAccessor)
+    {
+        _httpContextAccessor = httpContextAccessor;
+    }
+
+    [Obsolete("Use the constructor with IHttpContextAccessor. Without it, the isPurchased filter matches no products.")]
+    public EvalPurchasedBeforeFilter()
+    {
+        // Kept for derived classes built against the parameterless constructor; no caller access, so no purchase history is read.
+    }
+
     public async Task Run(IndexSearchRequestBuilder parameter, Func<IndexSearchRequestBuilder, Task> next)
     {
-        if (!string.IsNullOrEmpty(parameter.UserId) && !string.IsNullOrEmpty(parameter.StoreId) &&
+        // Without access to the user's purchase history, the isPurchased filter stays as is and matches no products.
+        if (PurchasedProductsAccess.CanReadPurchasedProducts(_httpContextAccessor, parameter.UserId) && !string.IsNullOrEmpty(parameter.StoreId) &&
            parameter.Filter is AndFilter andFilter && !andFilter.ChildFilters.IsNullOrEmpty())
         {
             var purchasedBeforeFilter = andFilter.ChildFilters.OfType<TermFilter>().FirstOrDefault(x => x.FieldName == "isPurchased");

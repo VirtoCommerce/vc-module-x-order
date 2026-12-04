@@ -312,6 +312,48 @@ namespace VirtoCommerce.XOrder.Tests.Authorization
                 Times.Once);
         }
 
+        [Theory]
+        [InlineData("organization1", false, true)]
+        [InlineData("organization1", true, false)]
+        [InlineData("organization3", false, false)]
+        [InlineData(null, false, true)]
+        public async Task CanAccessOrderAuthorizationHandler_OwnCart_RequiresCurrentMembershipInCartOrganization(string cartOrganizationId, bool membershipLocked, bool succeeded)
+        {
+            //Arrange: the member belongs to organization1 and organization2 only
+            var requirements = new[] { new CanAccessOrderAuthorizationRequirement() };
+            var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim("name", "userId"), new Claim("memberId", "memberId")]));
+            var cart = new CartModule.Core.Model.ShoppingCart { CustomerId = "userId", OrganizationId = cartOrganizationId };
+
+            _organizationMembershipSearchServiceMock
+                .Setup(x => x.SearchAsync(It.IsAny<OrganizationMembershipSearchCriteria>(), It.IsAny<bool>()))
+                .ReturnsAsync(new OrganizationMembershipSearchResult
+                {
+                    Results = [new() { UserId = "userId", OrganizationId = cartOrganizationId, IsLocked = membershipLocked }]
+                });
+
+            var context = new AuthorizationHandlerContext(requirements, user, cart);
+            var subject = CreateHandler();
+
+            //Act
+            await subject.HandleAsync(context);
+
+            //Assert
+            context.HasSucceeded.Should().Be(succeeded);
+        }
+
+        [Fact]
+        public async Task CanAccessOrderAuthorizationHandler_AnonymousCart_NoMembershipCheck()
+        {
+            var requirements = new[] { new CanAccessOrderAuthorizationRequirement() };
+            var user = new ClaimsPrincipal(new ClaimsIdentity());
+            var cart = new CartModule.Core.Model.ShoppingCart { CustomerId = "anonymous-id", IsAnonymous = true };
+
+            var context = new AuthorizationHandlerContext(requirements, user, cart);
+            await CreateHandler().HandleAsync(context);
+
+            context.HasSucceeded.Should().BeTrue();
+        }
+
         private CanAccessOrderAuthorizationHandler CreateHandler()
         {
             return new CanAccessOrderAuthorizationHandler(_memberServiceMock.Object, _organizationMembershipSearchServiceMock.Object, _customerOrderServiceMock.Object);

@@ -1,13 +1,18 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using AutoFixture;
 using FluentAssertions;
+using GraphQL;
 using Moq;
+using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.PaymentModule.Core.Model;
 using VirtoCommerce.PaymentModule.Core.Model.Search;
 using VirtoCommerce.PaymentModule.Core.Services;
+using VirtoCommerce.Xapi.Core.Infrastructure;
+using VirtoCommerce.XOrder.Core;
 using VirtoCommerce.XOrder.Core.Commands;
 using VirtoCommerce.XOrder.Core.Models;
 using VirtoCommerce.XOrder.Core.Services;
@@ -20,6 +25,12 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
 {
     public class AddOrUpdateOrderPaymentCommandHandlerTests : CustomerOrderMockHelper
     {
+        private const string PaymentId = "payment-1";
+        private const string OldGatewayCode = "OldMethod";
+        private const string NewGatewayCode = "NewMethod";
+
+        private readonly Mock<ICustomerOrderService> _customerOrderServiceMock = new();
+
         [Fact]
         public async Task Handle_RequestWithPayments_AllPaymentFieldsMapped()
         {
@@ -29,31 +40,12 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
             var orderAggregate = GetOrderAggregate();
             orderAggregate.Order.InPayments.Clear();
 
-            var orderAggregateRepositoryMock = new Mock<ICustomerOrderAggregateRepository>();
-            var customerOrderServiceMock = new Mock<ICustomerOrderService>();
-            var paymentMethodsSearchServiceMock = new Mock<IPaymentMethodsSearchService>();
-
-            orderAggregateRepositoryMock
-                .Setup(x => x.GetOrderByIdAsync(It.Is<string>(x => x == orderAggregate.Order.Id)))
-                .ReturnsAsync(orderAggregate);
-
-            paymentMethodsSearchServiceMock
-                .Setup(x => x.SearchAsync(It.Is<PaymentMethodsSearchCriteria>(x => x.IsActive.Value && x.StoreId == orderAggregate.Order.StoreId), It.IsAny<bool>()))
-                .ReturnsAsync(new PaymentMethodsSearchResult
-                {
-                    TotalCount = 1,
-                    Results = new List<PaymentMethod>
-                    {
-                        new StubPaymentMethod(payment.PaymentGatewayCode.Value)
-                    }
-                });
-
             var request = new AddOrUpdateOrderPaymentCommand
             {
                 Payment = payment,
                 OrderId = orderAggregate.Order.Id,
             };
-            var handler = new AddOrUpdateOrderPaymentCommandHandler(orderAggregateRepositoryMock.Object, customerOrderServiceMock.Object, paymentMethodsSearchServiceMock.Object);
+            var handler = GetHandler(orderAggregate, new StubPaymentMethod(payment.PaymentGatewayCode.Value));
 
             // Act
             var aggregate = await handler.Handle(request, CancellationToken.None);
@@ -67,5 +59,201 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
             aggregate.Order.InPayments.Should().ContainSingle(x => x.Sum == payment.Amount.Value);
             aggregate.Order.InPayments.Should().ContainSingle(x => x.BillingAddress != null);
         }
+
+        public static IEnumerable<object[]> ServerOwnedFields =>
+        [
+            ["amount", new ExpOrderPayment { Id = Specified(PaymentId), Amount = Specified(0.01m) }],
+            ["price", new ExpOrderPayment { Id = Specified(PaymentId), Price = Specified(-500m) }],
+            ["currency", new ExpOrderPayment { Id = Specified(PaymentId), Currency = Specified("JPY") }],
+            ["outerId", new ExpOrderPayment { Id = Specified(PaymentId), OuterId = Specified("another-transaction") }],
+        ];
+
+        [Theory]
+        [MemberData(nameof(ServerOwnedFields))]
+        public async Task Handle_Storefront_ServerOwnedFieldInInput_Rejected(string _, ExpOrderPayment input)
+        {
+            var orderAggregate = GetOrderWithPayment(PaymentStatus.New);
+
+            var act = () => Handle(orderAggregate, input);
+
+            await act.Should().ThrowAsync<ExecutionError>();
+            orderAggregate.Order.InPayments.Single().Sum.Should().Be(100m);
+            _customerOrderServiceMock.Verify(x => x.SaveChangesAsync(It.IsAny<IList<CustomerOrder>>()), Times.Never);
+        }
+
+        [Theory]
+        [InlineData(PaymentStatus.Paid)]
+        [InlineData(PaymentStatus.Authorized)]
+        [InlineData(PaymentStatus.Refunded)]
+        [InlineData(PaymentStatus.Voided)]
+        [InlineData(PaymentStatus.Cancelled)]
+        public async Task Handle_Storefront_ProcessedPayment_Rejected(PaymentStatus status)
+        {
+            var orderAggregate = GetOrderWithPayment(status);
+
+            var act = () => Handle(orderAggregate, new ExpOrderPayment { Id = Specified(PaymentId), PaymentGatewayCode = Specified(NewGatewayCode) });
+
+            await act.Should().ThrowAsync<ExecutionError>();
+            orderAggregate.Order.InPayments.Single().GatewayCode.Should().Be(OldGatewayCode);
+            _customerOrderServiceMock.Verify(x => x.SaveChangesAsync(It.IsAny<IList<CustomerOrder>>()), Times.Never);
+        }
+
+        [Theory]
+        [InlineData("Cancelled", false)]
+        [InlineData("Completed", false)]
+        [InlineData("New", true)]
+        public async Task Handle_Storefront_ClosedOrder_Rejected(string orderStatus, bool isCancelled)
+        {
+            var orderAggregate = GetOrderWithPayment(PaymentStatus.New);
+            orderAggregate.Order.Status = orderStatus;
+            orderAggregate.Order.IsCancelled = isCancelled;
+
+            var editExisting = () => Handle(orderAggregate, new ExpOrderPayment { Id = Specified(PaymentId), PaymentGatewayCode = Specified(NewGatewayCode) });
+            var addNew = () => Handle(orderAggregate, new ExpOrderPayment { PaymentGatewayCode = Specified(NewGatewayCode) });
+
+            await editExisting.Should().ThrowAsync<ExecutionError>();
+            await addNew.Should().ThrowAsync<ExecutionError>();
+            orderAggregate.Order.InPayments.Should().ContainSingle();
+        }
+
+        [Fact]
+        public async Task Handle_Storefront_UnknownPaymentId_Rejected()
+        {
+            var orderAggregate = GetOrderWithPayment(PaymentStatus.New);
+
+            var act = () => Handle(orderAggregate, new ExpOrderPayment { Id = Specified("payment-of-another-order"), PaymentGatewayCode = Specified(NewGatewayCode) });
+
+            await act.Should().ThrowAsync<ExecutionError>();
+            orderAggregate.Order.InPayments.Should().ContainSingle();
+        }
+
+        [Fact]
+        public async Task Handle_Storefront_TooManyPayments_Rejected()
+        {
+            var orderAggregate = GetOrderWithPayment(PaymentStatus.New);
+            for (var i = orderAggregate.Order.InPayments.Count; i < AddOrUpdateOrderPaymentCommandHandler.MaxStorefrontPaymentsPerOrder; i++)
+            {
+                orderAggregate.Order.InPayments.Add(new PaymentIn { Id = $"extra-{i}", Status = nameof(PaymentStatus.New) });
+            }
+
+            var act = () => Handle(orderAggregate, new ExpOrderPayment { PaymentGatewayCode = Specified(NewGatewayCode) });
+
+            await act.Should().ThrowAsync<ExecutionError>();
+            orderAggregate.Order.InPayments.Should().HaveCount(AddOrUpdateOrderPaymentCommandHandler.MaxStorefrontPaymentsPerOrder);
+        }
+
+        [Fact]
+        public async Task Handle_Storefront_ChangeMethod_PriceFromMethodAndCurrencyFromOrder()
+        {
+            var orderAggregate = GetOrderWithPayment(PaymentStatus.New);
+
+            var result = await Handle(orderAggregate, new ExpOrderPayment { Id = Specified(PaymentId), PaymentGatewayCode = Specified(NewGatewayCode) });
+
+            var payment = result.Order.InPayments.Single();
+            payment.GatewayCode.Should().Be(NewGatewayCode);
+            payment.Price.Should().Be(7m);
+            payment.Currency.Should().Be(orderAggregate.Order.Currency);
+            payment.Sum.Should().Be(100m);
+            _customerOrderServiceMock.Verify(x => x.SaveChangesAsync(It.IsAny<IList<CustomerOrder>>()), Times.Once);
+        }
+
+        [Fact]
+        public async Task Handle_Storefront_SameMethod_KeepsPrice()
+        {
+            var orderAggregate = GetOrderWithPayment(PaymentStatus.New);
+
+            var result = await Handle(orderAggregate, new ExpOrderPayment { Id = Specified(PaymentId), Comment = Specified("billing address changed") });
+
+            var payment = result.Order.InPayments.Single();
+            payment.Price.Should().Be(3m);
+            payment.Comment.Should().Be("billing address changed");
+        }
+
+        [Fact]
+        public async Task Handle_Storefront_NewPayment_AmountIsOrderTotal()
+        {
+            var orderAggregate = GetOrderWithPayment(PaymentStatus.New);
+            orderAggregate.Order.Total = 250m;
+
+            var result = await Handle(orderAggregate, new ExpOrderPayment { PaymentGatewayCode = Specified(NewGatewayCode) });
+
+            var payment = result.Order.InPayments.Single(x => x.Id != PaymentId);
+            payment.Sum.Should().Be(250m);
+            payment.Price.Should().Be(7m);
+            payment.Currency.Should().Be(orderAggregate.Order.Currency);
+        }
+
+        [Fact]
+        public async Task Handle_OrderManager_CanSetAmountOfProcessedPayment()
+        {
+            var orderAggregate = GetOrderWithPayment(PaymentStatus.Paid);
+
+            var result = await Handle(orderAggregate, new ExpOrderPayment { Id = Specified(PaymentId), Amount = Specified(90m) }, restrictToStorefrontRules: false);
+
+            result.Order.InPayments.Single().Sum.Should().Be(90m);
+        }
+
+        private Task<CustomerOrderAggregate> Handle(CustomerOrderAggregate orderAggregate, ExpOrderPayment payment, bool restrictToStorefrontRules = true)
+        {
+            var request = new AddOrUpdateOrderPaymentCommand
+            {
+                OrderId = orderAggregate.Order.Id,
+                Payment = payment,
+                RestrictToStorefrontRules = restrictToStorefrontRules,
+            };
+
+            var handler = GetHandler(
+                orderAggregate,
+                new StubPaymentMethod(OldGatewayCode) { Price = 3m },
+                new StubPaymentMethod(NewGatewayCode) { Price = 7m });
+
+            return handler.Handle(request, CancellationToken.None);
+        }
+
+        private CustomerOrderAggregate GetOrderWithPayment(PaymentStatus status)
+        {
+            var orderAggregate = GetOrderAggregate();
+            orderAggregate.Order.Status = "New";
+            orderAggregate.Order.IsCancelled = false;
+            orderAggregate.Order.Total = 100m;
+            orderAggregate.Order.InPayments =
+            [
+                new PaymentIn
+                {
+                    Id = PaymentId,
+                    GatewayCode = OldGatewayCode,
+                    Status = status.ToString(),
+                    Sum = 100m,
+                    Price = 3m,
+                    Currency = orderAggregate.Order.Currency,
+                },
+            ];
+
+            return orderAggregate;
+        }
+
+        private AddOrUpdateOrderPaymentCommandHandler GetHandler(CustomerOrderAggregate orderAggregate, params PaymentMethod[] paymentMethods)
+        {
+            var orderAggregateRepositoryMock = new Mock<ICustomerOrderAggregateRepository>();
+            orderAggregateRepositoryMock
+                .Setup(x => x.GetOrderByIdAsync(orderAggregate.Order.Id))
+                .ReturnsAsync(orderAggregate);
+
+            var paymentMethodsSearchServiceMock = new Mock<IPaymentMethodsSearchService>();
+            paymentMethodsSearchServiceMock
+                .Setup(x => x.SearchAsync(It.Is<PaymentMethodsSearchCriteria>(c => c.IsActive.Value && c.StoreId == orderAggregate.Order.StoreId), It.IsAny<bool>()))
+                .ReturnsAsync((PaymentMethodsSearchCriteria criteria, bool _) =>
+                {
+                    var results = paymentMethods
+                        .Where(x => criteria.Codes == null || criteria.Codes.Contains(x.Code))
+                        .ToList();
+
+                    return new PaymentMethodsSearchResult { TotalCount = results.Count, Results = results };
+                });
+
+            return new AddOrUpdateOrderPaymentCommandHandler(orderAggregateRepositoryMock.Object, _customerOrderServiceMock.Object, paymentMethodsSearchServiceMock.Object);
+        }
+
+        private static Optional<T> Specified<T>(T value) => new(value, isSpecified: true);
     }
 }
