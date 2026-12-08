@@ -1,13 +1,7 @@
-using System;
-using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Authorization;
 using VirtoCommerce.OrdersModule.Core.Model;
-using VirtoCommerce.Platform.Core;
-using VirtoCommerce.Platform.Core.Security;
 using VirtoCommerce.Platform.Security.Authorization;
-using OrderPermissions = VirtoCommerce.OrdersModule.Core.ModuleConstants.Security.Permissions;
 
 namespace VirtoCommerce.XOrder.Data.Authorization;
 
@@ -34,45 +28,18 @@ public sealed class CanChangeOrderStatusAuthorizationRequirement : PermissionAut
 /// </summary>
 /// <remarks>
 /// To change the rule, derive from this handler and override its methods, or remove its
-/// <see cref="IAuthorizationHandler"/> registration and register your own handler.
+/// <see cref="Microsoft.AspNetCore.Authorization.IAuthorizationHandler"/> registration and register your own handler.
 /// </remarks>
-public class CanChangeOrderStatusAuthorizationHandler : AuthorizationHandler<CanChangeOrderStatusAuthorizationRequirement>
+public class CanChangeOrderStatusAuthorizationHandler : OrderUpdatePermissionAuthorizationHandler<CanChangeOrderStatusAuthorizationRequirement>
 {
-    protected override async Task HandleRequirementAsync(AuthorizationHandlerContext context, CanChangeOrderStatusAuthorizationRequirement requirement)
+    protected override Task<bool> HasExtraAccessAsync(ClaimsPrincipal user, CustomerOrder order)
     {
-        var succeeded = context.Resource is CustomerOrder order &&
-            (HasOrderUpdatePermission(context.User) || await CanChangeAnyStatusAsync(context.User, order));
-
-        if (succeeded)
-        {
-            context.Succeed(requirement);
-        }
-        else
-        {
-            context.Fail();
-        }
+        return CanChangeAnyStatusAsync(user, order);
     }
 
     /// <summary>
-    /// True for Administrators and users with the global order:update permission. When the user has the
-    /// limited_permissions claim, order:update must be listed in it.
-    /// </summary>
-    protected virtual bool HasOrderUpdatePermission(ClaimsPrincipal user)
-    {
-        var limitedPermissionsClaim = user.FindFirstValue(PlatformConstants.Security.Claims.LimitedPermissionsClaimType);
-        if (limitedPermissionsClaim != null)
-        {
-            return limitedPermissionsClaim
-                .Split(PlatformConstants.Security.Claims.PermissionClaimTypeDelimiter, StringSplitOptions.RemoveEmptyEntries)
-                .Contains(OrderPermissions.Update);
-        }
-
-        return user.HasGlobalPermission(OrderPermissions.Update);
-    }
-
-    /// <summary>
-    /// Called when <see cref="HasOrderUpdatePermission"/> is false. Override to let more users change the order
-    /// to any status, for example users with a store-scoped order:update permission.
+    /// Called when <see cref="OrderUpdatePermissionAuthorizationHandler{TRequirement}.HasOrderUpdatePermission"/> is false.
+    /// Override to let more users change the order to any status, for example users with a store-scoped order:update permission.
     /// </summary>
     protected virtual Task<bool> CanChangeAnyStatusAsync(ClaimsPrincipal user, CustomerOrder order)
     {
