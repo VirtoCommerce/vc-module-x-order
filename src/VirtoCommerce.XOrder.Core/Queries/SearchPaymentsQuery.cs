@@ -11,6 +11,11 @@ namespace VirtoCommerce.XOrder.Core.Queries
 {
     public class SearchPaymentsQuery : IQuery<PaymentSearchResult>, IExtendableQuery
     {
+        /// <summary>
+        /// The largest page a caller can request.
+        /// </summary>
+        public const int MaxPageSize = 100;
+
         public string Sort { get; set; }
         public int Skip { get; set; }
         public int Take { get; set; }
@@ -22,7 +27,7 @@ namespace VirtoCommerce.XOrder.Core.Queries
         {
             var connectionContext = (IResolveConnectionContext)context;
             Skip = Convert.ToInt32(connectionContext.After ?? 0.ToString());
-            Take = connectionContext.First ?? connectionContext.PageSize ?? Connections.DefaultPageSize;
+            Take = Math.Clamp(connectionContext.First ?? connectionContext.PageSize ?? Connections.DefaultPageSize, 0, MaxPageSize);
             CultureName = connectionContext.GetArgument<string>(nameof(Currency.CultureName).ToCamelCase());
             Filter = connectionContext.GetArgument<string>("filter");
             Sort = connectionContext.GetArgument<string>("sort");
