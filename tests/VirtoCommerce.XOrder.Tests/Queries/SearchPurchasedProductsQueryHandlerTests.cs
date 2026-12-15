@@ -1,0 +1,366 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using FluentAssertions;
+using MediatR;
+using Moq;
+using VirtoCommerce.CatalogModule.Core.Model;
+using VirtoCommerce.CoreModule.Core.Common;
+using VirtoCommerce.CoreModule.Core.Currency;
+using VirtoCommerce.InventoryModule.Core.Model;
+using VirtoCommerce.Platform.Core.Settings;
+using VirtoCommerce.StoreModule.Core.Model;
+using VirtoCommerce.StoreModule.Core.Services;
+using VirtoCommerce.Xapi.Core.Models;
+using VirtoCommerce.XCatalog.Core.Models;
+using VirtoCommerce.XCatalog.Core.Queries;
+using VirtoCommerce.XOrder.Core.Models;
+using VirtoCommerce.XOrder.Core.Queries;
+using VirtoCommerce.XOrder.Core.Services;
+using VirtoCommerce.XOrder.Data.Queries;
+using Xunit;
+using XOrderSettings = VirtoCommerce.XOrder.Core.ModuleConstants.Settings.General;
+
+namespace VirtoCommerce.XOrder.Tests.Queries;
+
+public class SearchPurchasedProductsQueryHandlerTests
+{
+    private const string StoreId = "store";
+    private const string UserId = "user";
+
+    private static readonly Currency Usd = new(Language.InvariantLanguage, "USD") { RoundingPolicy = new DefaultMoneyRoundingPolicy() };
+
+    private readonly Mock<IPurchasedProductLineService> _lineServiceMock = new();
+    private readonly Mock<IMediator> _mediatorMock = new();
+    private readonly Mock<IStoreService> _storeServiceMock = new();
+
+    private readonly List<PurchasedProductLine> _lines = [];
+    private readonly List<ExpProduct> _catalogProducts = [];
+    private PurchasedProductCriteria _criteria;
+
+    public SearchPurchasedProductsQueryHandlerTests()
+    {
+        _lineServiceMock
+            .Setup(x => x.GetLinesAsync(It.IsAny<PurchasedProductCriteria>()))
+            .Callback<PurchasedProductCriteria>(criteria => _criteria = criteria)
+            .ReturnsAsync(_lines);
+
+        _mediatorMock
+            .Setup(x => x.Send(It.IsAny<LoadProductsQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((LoadProductsQuery query, CancellationToken _) =>
+                new LoadProductResponse(_catalogProducts.Where(x => query.ObjectIds.Contains(x.Id)).ToList()));
+
+        SetLowStockThreshold(50);
+    }
+
+    [Fact]
+    public async Task Handle_AggregatesLinesPerProduct_WithoutCancelledOrders()
+    {
+        AddLine("o1", "1", daysAgo: 30, "p1", quantity: 2, price: 10m);
+        AddLine("o2", "2", daysAgo: 10, "p1", quantity: 3, price: 12m);
+        AddLine("o3", "3", daysAgo: 5, "p1", quantity: 7, price: 9m, isCancelled: true);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        var product = response.Results.Should().ContainSingle().Subject;
+        product.ProductId.Should().Be("p1");
+        product.OrdersCount.Should().Be(2);
+        product.Quantity.Should().Be(5);
+        product.LastQuantity.Should().Be(3);
+        product.LastLine.PlacedPrice.Should().Be(12m);
+        product.LastOrderedDate.Should().Be(_lines[1].OrderDate);
+        product.Lines.Select(x => x.OrderId).Should().Equal("o3", "o2", "o1");
+    }
+
+    [Fact]
+    public async Task Handle_ProductBoughtOnlyInCancelledOrders_IsNotListed()
+    {
+        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m, isCancelled: true);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        response.TotalCount.Should().Be(0);
+        response.Results.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Handle_SameProductTwiceInLastOrder_SumsLastQuantity()
+    {
+        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 2, price: 10m);
+        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 4, price: 10m);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        var product = response.Results.Should().ContainSingle().Subject;
+        product.OrdersCount.Should().Be(1);
+        product.LastQuantity.Should().Be(6);
+        product.ReorderIntervalDays.Should().BeNull();
+        product.IsReorderDue.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(17, true)]
+    [InlineData(16, false)]
+    public async Task Handle_ReorderDue_WhenMostOfTheUsualIntervalHasPassed(int daysSinceLastOrder, bool expectedDue)
+    {
+        // Orders 20 days apart: due from round(20 * 0.85) = 17 days after the last one.
+        AddLine("o1", "1", daysAgo: daysSinceLastOrder + 40, "p1", quantity: 1, price: 10m);
+        AddLine("o2", "2", daysAgo: daysSinceLastOrder + 20, "p1", quantity: 1, price: 10m);
+        AddLine("o3", "3", daysAgo: daysSinceLastOrder, "p1", quantity: 1, price: 10m);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        var product = response.Results.Should().ContainSingle().Subject;
+        product.ReorderIntervalDays.Should().Be(20);
+        product.IsReorderDue.Should().Be(expectedDue);
+    }
+
+    [Theory]
+    [InlineData("10.04", false)]
+    [InlineData("10.05", true)]
+    [InlineData("9.90", true)]
+    public async Task Handle_PriceChanged_FromHalfAPercent(string currentPrice, bool expectedChanged)
+    {
+        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m);
+        AddCatalogProduct("p1", decimal.Parse(currentPrice, CultureInfo.InvariantCulture));
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        response.Results.Single().IsPriceChanged.Should().Be(expectedChanged);
+    }
+
+    [Fact]
+    public async Task Handle_PriceInAnotherCurrency_IsNotComparedWithThePricePaid()
+    {
+        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m, currency: "EUR");
+        AddCatalogProduct("p1", price: 20m);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        response.Results.Single().IsPriceChanged.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(true, 30, 30, true)]
+    [InlineData(true, 0, 30, true)]
+    [InlineData(true, 31, 30, false)]
+    [InlineData(false, 0, 30, false)]
+    public async Task Handle_LowStock_AtOrBelowTheStoreThreshold(bool trackInventory, long inStock, int threshold, bool expectedLowStock)
+    {
+        SetLowStockThreshold(threshold);
+        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m);
+        AddCatalogProduct("p1", price: 10m, inStock: inStock, trackInventory: trackInventory);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        var product = response.Results.Single();
+        product.IsLowStock.Should().Be(expectedLowStock);
+        product.AvailableQuantity.Should().Be(trackInventory ? inStock : null);
+    }
+
+    [Fact]
+    public async Task Handle_ProductNoLongerInCatalog_HasNoCurrentPriceOrStock()
+    {
+        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        var product = response.Results.Single();
+        product.Product.Should().BeNull();
+        product.AvailableQuantity.Should().BeNull();
+        product.IsLowStock.Should().BeFalse();
+        product.IsPriceChanged.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("drill", "p1")]
+    [InlineData("SKU-2", "p2")]
+    [InlineData("acme", "p1")]
+    [InlineData("acme drill", "p1")]
+    [InlineData("acme saw", null)]
+    public async Task Handle_Keyword_MatchesNameSkuOrBrand(string keyword, string expectedProductId)
+    {
+        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m, name: "Cordless drill", sku: "SKU-1");
+        AddLine("o1", "1", daysAgo: 3, "p2", quantity: 1, price: 10m, name: "Hand saw", sku: "SKU-2");
+        AddCatalogProduct("p1", price: 10m, brand: "Acme");
+        AddCatalogProduct("p2", price: 10m, brand: "Toolco");
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { Keyword = keyword });
+
+        var expectedProductIds = expectedProductId == null ? Array.Empty<string>() : new[] { expectedProductId };
+        response.Results.Select(x => x.ProductId).Should().Equal(expectedProductIds);
+    }
+
+    [Fact]
+    public async Task Handle_QuickFilter_FiltersResultsAndCountsEveryFilterForTheKeyword()
+    {
+        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m, name: "Drill A");
+        AddLine("o1", "1", daysAgo: 3, "p2", quantity: 1, price: 10m, name: "Drill B");
+        AddLine("o1", "1", daysAgo: 3, "p3", quantity: 1, price: 10m, name: "Saw");
+        AddCatalogProduct("p1", price: 12m);
+        AddCatalogProduct("p2", price: 10m, inStock: 5);
+        AddCatalogProduct("p3", price: 15m, inStock: 1);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery
+        {
+            Keyword = "drill",
+            QuickFilter = PurchasedProductQuickFilter.LowStock,
+        });
+
+        response.Results.Select(x => x.ProductId).Should().Equal("p2");
+        response.TotalCount.Should().Be(1);
+        response.QuickFilters.Select(x => (x.Name, x.Count)).Should().Equal(
+            (PurchasedProductQuickFilter.All, 2),
+            (PurchasedProductQuickFilter.ReorderDue, 0),
+            (PurchasedProductQuickFilter.PriceChanged, 1),
+            (PurchasedProductQuickFilter.LowStock, 1));
+    }
+
+    [Fact]
+    public async Task Handle_UnknownQuickFilter_ReturnsNothing()
+    {
+        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { QuickFilter = "unknown" });
+
+        response.Results.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(null, new[] { "p2", "p3", "p1" })]
+    [InlineData("lastOrderedDate:asc", new[] { "p1", "p3", "p2" })]
+    [InlineData("quantity:desc", new[] { "p3", "p1", "p2" })]
+    [InlineData("quantity", new[] { "p2", "p1", "p3" })]
+    [InlineData("name", new[] { "p1", "p2", "p3" })]
+    [InlineData("name:desc", new[] { "p3", "p2", "p1" })]
+    [InlineData("price:desc", new[] { "p2", "p1", "p3" })]
+    [InlineData("price", new[] { "p1", "p2", "p3" })]
+    public async Task Handle_Sort(string sort, string[] expectedProductIds)
+    {
+        AddLine("o1", "1", daysAgo: 30, "p1", quantity: 5, price: 10m, name: "Anchor");
+        AddLine("o2", "2", daysAgo: 1, "p2", quantity: 1, price: 10m, name: "Bolt");
+        AddLine("o3", "3", daysAgo: 10, "p3", quantity: 9, price: 10m, name: "Clamp");
+        AddCatalogProduct("p1", price: 5m);
+        AddCatalogProduct("p2", price: 50m);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { Sort = sort });
+
+        response.Results.Select(x => x.ProductId).Should().Equal(expectedProductIds);
+    }
+
+    [Fact]
+    public async Task Handle_Paging_ReturnsThePageAndTheTotal()
+    {
+        for (var i = 1; i <= 5; i++)
+        {
+            AddLine($"o{i}", $"{i}", daysAgo: i, $"p{i}", quantity: 1, price: 10m);
+        }
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { Skip = 2, Take = 2 });
+
+        response.TotalCount.Should().Be(5);
+        response.Results.Select(x => x.ProductId).Should().Equal("p3", "p4");
+    }
+
+    [Fact]
+    public async Task Handle_ProductIds_ReturnsOnlyThoseProducts()
+    {
+        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m);
+        AddLine("o1", "1", daysAgo: 3, "p2", quantity: 1, price: 10m);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { ProductIds = ["p2"] });
+
+        response.Results.Select(x => x.ProductId).Should().Equal("p2");
+    }
+
+    [Fact]
+    public async Task Handle_CustomerQuery_ReadsTheCustomersOrdersWithinTheirOrganization()
+    {
+        await SearchAsync(new SearchCustomerPurchasedProductsQuery { CustomerId = UserId, OrganizationId = "org" });
+
+        _criteria.StoreId.Should().Be(StoreId);
+        _criteria.CustomerId.Should().Be(UserId);
+        _criteria.OrganizationId.Should().Be("org");
+    }
+
+    [Fact]
+    public async Task Handle_OrganizationQuery_ReadsAllOrdersOfTheOrganization()
+    {
+        await SearchAsync(new SearchOrganizationPurchasedProductsQuery { OrganizationId = "org" });
+
+        _criteria.CustomerId.Should().BeNull();
+        _criteria.OrganizationId.Should().Be("org");
+    }
+
+    private async Task<SearchPurchasedProductsResponse> SearchAsync(SearchPurchasedProductsQuery query)
+    {
+        query.StoreId = StoreId;
+        query.UserId = UserId;
+        query.CurrencyCode = Usd.Code;
+        query.Take = query.Take == 0 ? 20 : query.Take;
+
+        var handler = new SearchPurchasedProductsQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object);
+
+        return query switch
+        {
+            SearchCustomerPurchasedProductsQuery customerQuery => await handler.Handle(customerQuery, CancellationToken.None),
+            SearchOrganizationPurchasedProductsQuery organizationQuery => await handler.Handle(organizationQuery, CancellationToken.None),
+            _ => throw new ArgumentOutOfRangeException(nameof(query)),
+        };
+    }
+
+    private void SetLowStockThreshold(int threshold)
+    {
+        var store = new Store
+        {
+            Id = StoreId,
+            Settings = [new ObjectSettingEntry(XOrderSettings.PurchasedProductsLowStockThreshold) { Value = threshold }],
+        };
+
+        _storeServiceMock
+            .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
+            .ReturnsAsync([store]);
+    }
+
+    private void AddLine(string orderId, string orderNumber, int daysAgo, string productId, int quantity, decimal price,
+        bool isCancelled = false, string currency = "USD", string name = null, string sku = null)
+    {
+        _lines.Add(new PurchasedProductLine
+        {
+            OrderId = orderId,
+            OrderNumber = orderNumber,
+            OrderDate = DateTime.UtcNow.AddDays(-daysAgo),
+            Status = isCancelled ? "Cancelled" : "Completed",
+            IsCancelled = isCancelled,
+            ProductId = productId,
+            Name = name ?? productId,
+            Sku = sku ?? productId,
+            Quantity = quantity,
+            PlacedPrice = price,
+            PlacedPriceWithTax = price,
+            Currency = currency,
+        });
+    }
+
+    private void AddCatalogProduct(string productId, decimal price, long inStock = 1000, bool trackInventory = true, string brand = null)
+    {
+        var indexedProduct = new CatalogProduct
+        {
+            Id = productId,
+            TrackInventory = trackInventory,
+            Properties = brand == null
+                ? []
+                : [new Property { Name = "Brand", Values = [new PropertyValue { Value = brand }] }],
+        };
+
+        _catalogProducts.Add(new ExpProduct
+        {
+            IndexedProduct = indexedProduct,
+            AllPrices = [new ProductPrice(Usd) { ListPrice = new Money(price, Usd) }],
+            AllInventories = [new InventoryInfo { InStockQuantity = inStock }],
+        });
+    }
+}

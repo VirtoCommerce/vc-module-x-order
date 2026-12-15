@@ -7,6 +7,10 @@
     "XOrder.CreateAnonymousOrderEnabled": {
       "title": "允许匿名用户创建订单 (xAPI)",
       "description": "此设置为商店级别"
+    },
+    "XOrder.PurchasedProductsLowStockThreshold": {
+      "title": "已购商品低库存阈值 (xAPI)",
+      "description": "当买家购买记录中的商品可用数量小于或等于此数值（包括缺货）时，将其标记为低库存。这是商店级别的设置"
     }
   }
 }

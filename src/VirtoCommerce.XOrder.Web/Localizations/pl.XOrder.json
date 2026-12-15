@@ -7,6 +7,10 @@
     "XOrder.CreateAnonymousOrderEnabled": {
       "title": "Zezwalaj anonimowym użytkownikom na tworzenie zamówień (xAPI)",
       "description": "To ustawienie dotyczy poziomu sklepu"
+    },
+    "XOrder.PurchasedProductsLowStockThreshold": {
+      "title": "Próg niskiego stanu dla kupionych produktów (xAPI)",
+      "description": "Produkt z historii zakupów kupującego jest oznaczany jako kończący się, gdy jego dostępna ilość jest równa lub mniejsza od tej liczby, łącznie z brakiem w magazynie. To ustawienie działa na poziomie sklepu"
     }
   }
 }

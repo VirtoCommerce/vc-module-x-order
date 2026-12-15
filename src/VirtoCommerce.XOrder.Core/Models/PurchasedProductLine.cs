@@ -1,0 +1,35 @@
+using System;
+
+namespace VirtoCommerce.XOrder.Core.Models;
+
+/// <summary>
+/// One purchase of a product: a line item of an order in the buyer's scope.
+/// </summary>
+public class PurchasedProductLine
+{
+    public string OrderId { get; set; }
+    public string OrderNumber { get; set; }
+    public DateTime OrderDate { get; set; }
+    public string Status { get; set; }
+
+    /// <summary>
+    /// The order or the line item was cancelled: the line stays in the product's history but is not counted.
+    /// </summary>
+    public bool IsCancelled { get; set; }
+
+    public string ProductId { get; set; }
+    public string Name { get; set; }
+    public string Sku { get; set; }
+    public string ImageUrl { get; set; }
+    public string CatalogId { get; set; }
+    public string CategoryId { get; set; }
+    public int Quantity { get; set; }
+
+    /// <summary>
+    /// Unit price paid, after the line item discount, without tax.
+    /// </summary>
+    public decimal PlacedPrice { get; set; }
+
+    public decimal PlacedPriceWithTax { get; set; }
+    public string Currency { get; set; }
+}
