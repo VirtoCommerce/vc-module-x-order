@@ -1,11 +1,15 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Model.Search;
 using VirtoCommerce.OrdersModule.Core.Search.Indexed;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.SearchModule.Core.Services;
 using VirtoCommerce.Xapi.Core.Infrastructure;
+using VirtoCommerce.XOrder.Core;
 using VirtoCommerce.XOrder.Core.Models;
 using VirtoCommerce.XOrder.Core.Queries;
 using VirtoCommerce.XOrder.Core.Services;
@@ -47,6 +51,7 @@ namespace VirtoCommerce.XOrder.Data.Queries
 
             var searchResult = await _customerOrderSearchService.SearchCustomerOrdersAsync(searchCriteria);
             var aggregates = await _customerOrderAggregateRepository.GetAggregatesFromOrdersAsync(searchResult.Results, request.CultureName);
+            SetMatchedLineItems(aggregates, GetKeywordWords(request.Filter));
 
             var context = CreateFacetMappingContext(request);
             var facets = searchResult.Aggregations?.Select((x, i) =>
@@ -63,6 +68,51 @@ namespace VirtoCommerce.XOrder.Data.Queries
                 Results = aggregates,
                 Facets = facets,
             };
+        }
+
+        /// <summary>
+        /// Splits the free-text part of the filter phrase (without field filters such as status:New) into words.
+        /// </summary>
+        protected virtual IList<string> GetKeywordWords(string filter)
+        {
+            if (string.IsNullOrWhiteSpace(filter))
+            {
+                return [];
+            }
+
+            var keyword = _searchPhraseParser.Parse(filter)?.Keyword;
+
+            return keyword?
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(x => x.Trim('"'))
+                .Where(x => x.Length > 0)
+                .ToList() ?? [];
+        }
+
+        protected virtual void SetMatchedLineItems(IList<CustomerOrderAggregate> aggregates, IList<string> keywordWords)
+        {
+            if (keywordWords.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var aggregate in aggregates)
+            {
+                aggregate.MatchedLineItemIds = aggregate.Order?.Items?
+                    .Where(x => IsLineItemMatched(x, keywordWords))
+                    .Select(x => x.Id)
+                    .ToList() ?? [];
+            }
+        }
+
+        /// <summary>
+        /// A line matches when each word is found in its product name or SKU, so several words must all match within one line.
+        /// </summary>
+        protected virtual bool IsLineItemMatched(LineItem lineItem, IList<string> keywordWords)
+        {
+            return keywordWords.All(word =>
+                lineItem.Name?.Contains(word, StringComparison.OrdinalIgnoreCase) == true ||
+                lineItem.Sku?.Contains(word, StringComparison.OrdinalIgnoreCase) == true);
         }
 
         protected virtual OrderFacetMappingContext CreateFacetMappingContext(SearchOrderQuery request)

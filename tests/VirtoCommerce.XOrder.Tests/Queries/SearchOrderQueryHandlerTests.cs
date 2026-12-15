@@ -5,8 +5,10 @@ using Moq;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Model.Search;
 using VirtoCommerce.OrdersModule.Core.Search.Indexed;
+using VirtoCommerce.SearchModule.Core.Model;
 using VirtoCommerce.SearchModule.Core.Services;
 using VirtoCommerce.Xapi.Core.Models.Facets;
+using VirtoCommerce.XOrder.Core;
 using VirtoCommerce.XOrder.Core.Models;
 using VirtoCommerce.XOrder.Core.Queries;
 using VirtoCommerce.XOrder.Core.Services;
@@ -132,5 +134,60 @@ public class SearchOrderQueryHandlerTests
         var response = await handler.Handle(query, CancellationToken.None);
 
         response.Facets.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("cola crate", new[] { "line-1" })]
+    [InlineData("COLA", new[] { "line-1", "line-3" })]
+    [InlineData("pep-330", new[] { "line-2" })]
+    [InlineData("cola pepsi", new string[0])]
+    [InlineData("status:New \"crate\"", new[] { "line-1" })]
+    public async System.Threading.Tasks.Task Handle_Keyword_ReturnsLinesWithEveryWordInNameOrSku(string filter, string[] expectedLineItemIds)
+    {
+        var keyword = filter.Replace("status:New ", string.Empty);
+        _searchPhraseParserMock
+            .Setup(x => x.Parse(filter))
+            .Returns(new SearchPhraseParseResult { Keyword = keyword, Filters = [] });
+
+        var aggregate = SetupOrder(
+            new LineItem { Id = "line-1", Name = "Cola Zero crate", Sku = "COLA-24" },
+            new LineItem { Id = "line-2", Name = "Pepsi can", Sku = "PEP-330" },
+            new LineItem { Id = "line-3", Name = "Cola glass", Sku = null });
+
+        await CreateHandler().Handle(new SearchCustomerOrderQuery { Filter = filter }, CancellationToken.None);
+
+        aggregate.MatchedLineItemIds.Should().Equal(expectedLineItemIds);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("status:New")]
+    public async System.Threading.Tasks.Task Handle_NoKeyword_ReturnsNoMatchedLines(string filter)
+    {
+        _searchPhraseParserMock
+            .Setup(x => x.Parse(It.IsAny<string>()))
+            .Returns(new SearchPhraseParseResult { Keyword = string.Empty, Filters = [] });
+
+        var aggregate = SetupOrder(new LineItem { Id = "line-1", Name = "Cola", Sku = "COLA" });
+
+        await CreateHandler().Handle(new SearchCustomerOrderQuery { Filter = filter }, CancellationToken.None);
+
+        aggregate.MatchedLineItemIds.Should().BeEmpty();
+    }
+
+    private CustomerOrderAggregate SetupOrder(params LineItem[] items)
+    {
+        var order = new CustomerOrder { Id = "order-1", Items = items };
+        var aggregate = new CustomerOrderAggregate(null, null).GrabCustomerOrder(order, null, null, null);
+
+        _searchServiceMock
+            .Setup(x => x.SearchCustomerOrdersAsync(It.IsAny<CustomerOrderIndexedSearchCriteria>()))
+            .ReturnsAsync(new CustomerOrderIndexedSearchResult { TotalCount = 1, Results = [order] });
+
+        _aggregateRepositoryMock
+            .Setup(x => x.GetAggregatesFromOrdersAsync(It.IsAny<IList<CustomerOrder>>(), It.IsAny<string>()))
+            .ReturnsAsync([aggregate]);
+
+        return aggregate;
     }
 }

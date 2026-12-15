@@ -41,6 +41,12 @@ namespace VirtoCommerce.XOrder.Core
 
         public Store Store { get; protected set; }
 
+        /// <summary>
+        /// Ids of the line items whose product name or SKU contain every word of the order search keyword.
+        /// Empty when the order was not found by a keyword search.
+        /// </summary>
+        public IList<string> MatchedLineItemIds { get; set; } = [];
+
         public IList<OrderTotalAggregate> OrderTotals
         {
             get
@@ -209,6 +215,7 @@ namespace VirtoCommerce.XOrder.Core
             var result = MemberwiseClone() as CustomerOrderAggregate;
             result.Order = Order?.Clone() as CustomerOrder;
             result.Currency = Currency?.Clone() as Currency;
+            result.MatchedLineItemIds = MatchedLineItemIds?.ToList();
             return result;
         }
     }
