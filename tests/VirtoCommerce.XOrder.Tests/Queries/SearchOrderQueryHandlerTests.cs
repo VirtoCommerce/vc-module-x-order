@@ -141,10 +141,10 @@ public class SearchOrderQueryHandlerTests
     [InlineData("COLA", new[] { "line-1", "line-3" })]
     [InlineData("pep-330", new[] { "line-2" })]
     [InlineData("cola pepsi", new string[0])]
-    [InlineData("status:New \"crate\"", new[] { "line-1" })]
+    [InlineData("status:New \"zero crate\"", new[] { "line-1" })]
     public async System.Threading.Tasks.Task Handle_Keyword_ReturnsLinesWithEveryWordInNameOrSku(string filter, string[] expectedLineItemIds)
     {
-        var keyword = filter.Replace("status:New ", string.Empty);
+        var keyword = filter.Replace("status:New ", string.Empty).Replace("\"", string.Empty);
         _searchPhraseParserMock
             .Setup(x => x.Parse(filter))
             .Returns(new SearchPhraseParseResult { Keyword = keyword, Filters = [] });
@@ -173,6 +173,18 @@ public class SearchOrderQueryHandlerTests
         await CreateHandler().Handle(new SearchCustomerOrderQuery { Filter = filter }, CancellationToken.None);
 
         aggregate.MatchedLineItemIds.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Clone_MatchedLineItemIds_AreCopied()
+    {
+        var aggregate = new CustomerOrderAggregate(null, null).GrabCustomerOrder(new CustomerOrder { Id = "order-1" }, null, null, null);
+        aggregate.MatchedLineItemIds = ["line-1"];
+
+        var clone = (CustomerOrderAggregate)aggregate.Clone();
+        aggregate.MatchedLineItemIds.Add("line-2");
+
+        clone.MatchedLineItemIds.Should().Equal("line-1");
     }
 
     private CustomerOrderAggregate SetupOrder(params LineItem[] items)

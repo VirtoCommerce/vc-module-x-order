@@ -51,7 +51,7 @@ namespace VirtoCommerce.XOrder.Data.Queries
 
             var searchResult = await _customerOrderSearchService.SearchCustomerOrdersAsync(searchCriteria);
             var aggregates = await _customerOrderAggregateRepository.GetAggregatesFromOrdersAsync(searchResult.Results, request.CultureName);
-            SetMatchedLineItems(aggregates, GetKeywordWords(request.Filter));
+            SetMatchedLineItems(aggregates, GetKeywordWords(searchCriteria.Keyword));
 
             var context = CreateFacetMappingContext(request);
             var facets = searchResult.Aggregations?.Select((x, i) =>
@@ -71,21 +71,19 @@ namespace VirtoCommerce.XOrder.Data.Queries
         }
 
         /// <summary>
-        /// Splits the free-text part of the filter phrase (without field filters such as status:New) into words.
+        /// Splits the free-text part of the search phrase (without field filters such as status:New) into words.
         /// </summary>
-        protected virtual IList<string> GetKeywordWords(string filter)
+        protected virtual IList<string> GetKeywordWords(string searchPhrase)
         {
-            if (string.IsNullOrWhiteSpace(filter))
+            if (string.IsNullOrWhiteSpace(searchPhrase))
             {
                 return [];
             }
 
-            var keyword = _searchPhraseParser.Parse(filter)?.Keyword;
+            var keyword = _searchPhraseParser.Parse(searchPhrase)?.Keyword;
 
             return keyword?
                 .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(x => x.Trim('"'))
-                .Where(x => x.Length > 0)
                 .ToList() ?? [];
         }
 
