@@ -141,7 +141,7 @@ public class SearchPurchasedProductsQueryHandler :
             var lastLine = countedLines[0];
 
             var product = AbstractTypeFactory<PurchasedProduct>.TryCreateInstance();
-            product.ProductId = group.Key;
+            product.ProductId = lastLine.ProductId;
             product.Name = lastLine.Name;
             product.Sku = lastLine.Sku;
             product.ImageUrl = lastLine.ImageUrl;
@@ -362,8 +362,8 @@ public class SearchPurchasedProductsQueryHandler :
             else if (sortInfo.SortColumn.EqualsIgnoreCase(SortByPrice))
             {
                 // Products without a current price go last in both directions.
-                result = OrderBy(result, products, x => GetCurrentPrice(x) == null, descending: false);
-                result = OrderBy(result, products, x => GetCurrentPrice(x)?.ActualPrice.Amount ?? 0m, descending);
+                result = OrderBy(result, products, x => x.CurrentPrice == null, descending: false);
+                result = OrderBy(result, products, x => x.CurrentPrice?.ActualPrice.Amount ?? 0m, descending);
             }
         }
 

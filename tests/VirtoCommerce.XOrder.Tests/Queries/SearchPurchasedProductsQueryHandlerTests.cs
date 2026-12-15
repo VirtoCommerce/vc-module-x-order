@@ -136,7 +136,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     {
         AddLine("o1", "1", daysAgo: 30, "p1", quantity: 1, price: 10m);
         AddLine("o2", "2", daysAgo: 0, "p1", quantity: 1, price: 10m, hour: 0);
-        AddLine("o3", "3", daysAgo: 0, "p1", quantity: 1, price: 10m, hour: 0);
+        AddLine("o3", "3", daysAgo: 0, "p1", quantity: 1, price: 10m, hour: 1);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
@@ -178,7 +178,9 @@ public class SearchPurchasedProductsQueryHandlerTests
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
-        response.Results.Single().IsPriceChanged.Should().BeFalse();
+        var product = response.Results.Single();
+        product.CurrentPrice.ActualPrice.Amount.Should().Be(20m);
+        product.IsPriceChanged.Should().BeFalse();
     }
 
     [Theory]
@@ -208,6 +210,7 @@ public class SearchPurchasedProductsQueryHandlerTests
 
         var product = response.Results.Single();
         product.Product.Should().BeNull();
+        product.CurrentPrice.Should().BeNull();
         product.AvailableQuantity.Should().BeNull();
         product.IsLowStock.Should().BeFalse();
         product.IsPriceChanged.Should().BeFalse();
