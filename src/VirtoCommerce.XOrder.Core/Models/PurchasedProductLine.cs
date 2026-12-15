@@ -31,5 +31,10 @@ public class PurchasedProductLine
     public decimal PlacedPrice { get; set; }
 
     public decimal PlacedPriceWithTax { get; set; }
+
+    /// <summary>
+    /// False when the line discount could not be split evenly per unit: the placed price is then approximate and is not shown to the buyer.
+    /// </summary>
+    public bool IsDiscountAmountRounded { get; set; }
     public string Currency { get; set; }
 }

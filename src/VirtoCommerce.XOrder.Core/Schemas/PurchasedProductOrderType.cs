@@ -21,6 +21,10 @@ public class PurchasedProductOrderType : ExtendableGraphType<PurchasedProductLin
         Field(x => x.IsCancelled, nullable: false).Description("The order or this line was cancelled, so it is not counted in the totals");
         Field(x => x.Quantity, nullable: false).Description("Quantity ordered");
 
+        Field<NonNullGraphType<BooleanGraphType>>("showPlacedPrice")
+            .Description("Indicates whether the placed price should be visible to the customer")
+            .Resolve(context => context.Source.IsDiscountAmountRounded);
+
         Field<NonNullGraphType<MoneyType>>("placedPrice")
             .Description("Unit price paid, after the line discount")
             .Resolve(context => context.Source.PlacedPrice.ToMoney(context.GetCurrencyByCode(context.Source.Currency)));

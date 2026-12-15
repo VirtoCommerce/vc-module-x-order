@@ -1,4 +1,3 @@
-using System.Linq;
 using GraphQL.Types;
 using VirtoCommerce.Xapi.Core.Extensions;
 using VirtoCommerce.Xapi.Core.Schemas;
@@ -28,6 +27,10 @@ public class PurchasedProductType : ExtendableGraphType<PurchasedProduct>
 
         Field(x => x.LastQuantity, nullable: false).Description("Units in the last order with the product");
 
+        Field<NonNullGraphType<BooleanGraphType>>("showLastPlacedPrice")
+            .Description("Indicates whether the last placed price should be visible to the customer")
+            .Resolve(context => context.Source.LastLine.IsDiscountAmountRounded);
+
         Field<NonNullGraphType<MoneyType>>("lastPlacedPrice")
             .Description("Unit price paid in the last order, after the line discount")
             .Resolve(context => context.Source.LastLine.PlacedPrice.ToMoney(context.GetCurrencyByCode(context.Source.LastLine.Currency)));
@@ -38,7 +41,7 @@ public class PurchasedProductType : ExtendableGraphType<PurchasedProduct>
 
         Field<PriceType>("currentPrice")
             .Description("Price of the product now; null when it is no longer sold")
-            .Resolve(context => context.Source.Product?.AllPrices.FirstOrDefault());
+            .Resolve(context => context.Source.CurrentPrice);
 
         Field(x => x.AvailableQuantity, nullable: true).Description("Units available now; null when the product is no longer in the catalog or its stock is not tracked");
 
@@ -48,7 +51,7 @@ public class PurchasedProductType : ExtendableGraphType<PurchasedProduct>
         Field(x => x.IsLowStock, nullable: false).Description("Stock is at or below the store's low stock threshold");
 
         Field<NonNullGraphType<ListGraphType<NonNullGraphType<PurchasedProductOrderType>>>>("orders")
-            .Description("Every order with the product, cancelled ones included, newest first")
+            .Description("Every order line with the product, cancelled ones included, newest first")
             .Resolve(context => context.Source.Lines);
     }
 }

@@ -123,7 +123,7 @@ public class SearchPurchasedProductsQueryHandler :
     {
         var result = new List<PurchasedProduct>();
 
-        foreach (var group in lines.Where(x => !string.IsNullOrEmpty(x.ProductId)).GroupBy(x => x.ProductId))
+        foreach (var group in lines.Where(x => !string.IsNullOrEmpty(x.ProductId)).GroupBy(x => x.ProductId, StringComparer.OrdinalIgnoreCase))
         {
             var allLines = group
                 .OrderByDescending(x => x.OrderDate)
@@ -162,27 +162,24 @@ public class SearchPurchasedProductsQueryHandler :
     }
 
     /// <summary>
-    /// Average days between the orders of the product, or null when there is no interval yet.
+    /// Average days between the days the product was ordered, or null until it was ordered on two different days.
     /// </summary>
     protected virtual int? GetReorderIntervalDays(IList<PurchasedProductLine> countedLines)
     {
-        var orderDates = countedLines
-            .GroupBy(x => x.OrderId)
-            .Select(x => x.First().OrderDate)
+        var orderDays = countedLines
+            .Select(x => x.OrderDate.Date)
+            .Distinct()
             .OrderByDescending(x => x)
             .ToList();
 
-        var gaps = orderDates
-            .Zip(orderDates.Skip(1), (newer, older) => newer - older)
-            .Where(x => x > TimeSpan.Zero)
-            .ToList();
-
-        if (gaps.Count == 0)
+        if (orderDays.Count < 2)
         {
             return null;
         }
 
-        var averageDays = gaps.Average(x => x.TotalDays);
+        var averageDays = orderDays
+            .Zip(orderDays.Skip(1), (newer, older) => (newer - older).TotalDays)
+            .Average();
 
         return Math.Max(1, (int)Math.Round(averageDays, MidpointRounding.AwayFromZero));
     }
@@ -235,12 +232,12 @@ public class SearchPurchasedProductsQueryHandler :
         product.AvailableQuantity = expProduct?.IndexedProduct?.TrackInventory == true ? expProduct.AvailableQuantity : null;
         product.IsLowStock = product.AvailableQuantity <= lowStockThreshold;
 
-        var currentPrice = GetCurrentPrice(product);
-        product.IsPriceChanged = currentPrice != null && IsPriceChanged(currentPrice, product.LastLine);
+        product.CurrentPrice = GetCurrentPrice(product);
+        product.IsPriceChanged = product.CurrentPrice != null && IsPriceChanged(product.CurrentPrice, product.LastLine);
 
         if (product.ReorderIntervalDays is { } intervalDays)
         {
-            var daysSinceLastOrder = Math.Max(0, (int)Math.Round((now - product.LastOrderedDate).TotalDays, MidpointRounding.AwayFromZero));
+            var daysSinceLastOrder = Math.Max(0, (now.Date - product.LastOrderedDate.Date).Days);
             product.IsReorderDue = daysSinceLastOrder >= (int)Math.Round(intervalDays * ReorderDueRatio, MidpointRounding.AwayFromZero);
         }
     }

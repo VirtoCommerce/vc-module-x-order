@@ -118,6 +118,44 @@ public class SearchPurchasedProductsQueryHandlerTests
         product.IsReorderDue.Should().Be(expectedDue);
     }
 
+    [Fact]
+    public async Task Handle_OrdersOnTheSameDay_DoNotMakeAnInterval()
+    {
+        AddLine("o1", "1", daysAgo: 1, "p1", quantity: 1, price: 10m, hour: 1);
+        AddLine("o2", "2", daysAgo: 1, "p1", quantity: 1, price: 10m, hour: 3);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        var product = response.Results.Should().ContainSingle().Subject;
+        product.ReorderIntervalDays.Should().BeNull();
+        product.IsReorderDue.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Handle_RepeatOrderOnTheSameDay_DoesNotShortenTheInterval()
+    {
+        AddLine("o1", "1", daysAgo: 30, "p1", quantity: 1, price: 10m);
+        AddLine("o2", "2", daysAgo: 0, "p1", quantity: 1, price: 10m, hour: 0);
+        AddLine("o3", "3", daysAgo: 0, "p1", quantity: 1, price: 10m, hour: 0);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        var product = response.Results.Should().ContainSingle().Subject;
+        product.ReorderIntervalDays.Should().Be(30);
+        product.IsReorderDue.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Handle_ProductIdsDifferingOnlyInCase_AreOneProduct()
+    {
+        AddLine("o1", "1", daysAgo: 10, "P1", quantity: 1, price: 10m);
+        AddLine("o2", "2", daysAgo: 5, "p1", quantity: 2, price: 10m);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        response.Results.Should().ContainSingle().Which.Quantity.Should().Be(3);
+    }
+
     [Theory]
     [InlineData("10.04", false)]
     [InlineData("10.05", true)]
@@ -326,13 +364,13 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     private void AddLine(string orderId, string orderNumber, int daysAgo, string productId, int quantity, decimal price,
-        bool isCancelled = false, string currency = "USD", string name = null, string sku = null)
+        bool isCancelled = false, string currency = "USD", string name = null, string sku = null, int hour = 1)
     {
         _lines.Add(new PurchasedProductLine
         {
             OrderId = orderId,
             OrderNumber = orderNumber,
-            OrderDate = DateTime.UtcNow.AddDays(-daysAgo),
+            OrderDate = DateTime.UtcNow.Date.AddDays(-daysAgo).AddHours(hour),
             Status = isCancelled ? "Cancelled" : "Completed",
             IsCancelled = isCancelled,
             ProductId = productId,
