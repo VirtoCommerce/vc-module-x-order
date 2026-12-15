@@ -43,7 +43,7 @@ namespace VirtoCommerce.XOrder.Core
 
         /// <summary>
         /// Ids of the line items whose product name or SKU contain every word of the order search keyword.
-        /// Empty when the order was not found by a keyword search.
+        /// Empty without a keyword, and when no single line holds every word (the order was found by other fields).
         /// </summary>
         public IList<string> MatchedLineItemIds { get; set; } = [];
 

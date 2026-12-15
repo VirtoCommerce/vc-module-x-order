@@ -106,7 +106,7 @@ namespace VirtoCommerce.XOrder.Data.Queries
         }
 
         /// <summary>
-        /// A line matches when each word is found in its product name or SKU, so several words must all match within one line.
+        /// The index finds an order when the words are anywhere in it; a line is reported only when it holds every word itself.
         /// </summary>
         protected virtual bool IsLineItemMatched(LineItem lineItem, IList<string> keywordWords)
         {

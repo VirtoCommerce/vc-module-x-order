@@ -168,7 +168,7 @@ public class SearchOrderQueryHandlerTests
             .Setup(x => x.Parse(It.IsAny<string>()))
             .Returns(new SearchPhraseParseResult { Keyword = string.Empty, Filters = [] });
 
-        var aggregate = SetupOrder(new LineItem { Id = "line-1", Name = "Cola", Sku = "COLA" });
+        var aggregate = SetupOrder(new LineItem { Id = "line-1", Name = "status:New Cola", Sku = "COLA" });
 
         await CreateHandler().Handle(new SearchCustomerOrderQuery { Filter = filter }, CancellationToken.None);
 
