@@ -341,34 +341,48 @@ public class SearchPurchasedProductsQueryHandler :
 
         foreach (var sortInfo in sortInfos)
         {
-            var descending = sortInfo.SortDirection == SortDirection.Descending;
-
-            if (sortInfo.SortColumn.EqualsIgnoreCase(SortByLastOrderedDate))
-            {
-                result = OrderBy(result, products, x => x.LastOrderedDate, descending);
-            }
-            else if (sortInfo.SortColumn.EqualsIgnoreCase(SortByQuantity))
-            {
-                result = OrderBy(result, products, x => x.Quantity, descending);
-            }
-            else if (sortInfo.SortColumn.EqualsIgnoreCase(SortByOrdersCount))
-            {
-                result = OrderBy(result, products, x => x.OrdersCount, descending);
-            }
-            else if (sortInfo.SortColumn.EqualsIgnoreCase(SortByName))
-            {
-                result = OrderBy(result, products, x => x.Name ?? string.Empty, descending, StringComparer.OrdinalIgnoreCase);
-            }
-            else if (sortInfo.SortColumn.EqualsIgnoreCase(SortByPrice))
-            {
-                // Products without a current price go last in both directions.
-                result = OrderBy(result, products, x => x.CurrentPrice == null, descending: false);
-                result = OrderBy(result, products, x => x.CurrentPrice?.ActualPrice.Amount ?? 0m, descending);
-            }
+            result = SortBy(result, products, sortInfo);
         }
 
         // The same order on every page.
         return OrderBy(result, products, x => x.ProductId, descending: false, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Adds one sort column; an unknown column leaves the order as it is.
+    /// </summary>
+    protected virtual IOrderedEnumerable<PurchasedProduct> SortBy(IOrderedEnumerable<PurchasedProduct> ordered, IEnumerable<PurchasedProduct> products, SortInfo sortInfo)
+    {
+        var descending = sortInfo.SortDirection == SortDirection.Descending;
+
+        if (sortInfo.SortColumn.EqualsIgnoreCase(SortByLastOrderedDate))
+        {
+            return OrderBy(ordered, products, x => x.LastOrderedDate, descending);
+        }
+
+        if (sortInfo.SortColumn.EqualsIgnoreCase(SortByQuantity))
+        {
+            return OrderBy(ordered, products, x => x.Quantity, descending);
+        }
+
+        if (sortInfo.SortColumn.EqualsIgnoreCase(SortByOrdersCount))
+        {
+            return OrderBy(ordered, products, x => x.OrdersCount, descending);
+        }
+
+        if (sortInfo.SortColumn.EqualsIgnoreCase(SortByName))
+        {
+            return OrderBy(ordered, products, x => x.Name ?? string.Empty, descending, StringComparer.OrdinalIgnoreCase);
+        }
+
+        if (sortInfo.SortColumn.EqualsIgnoreCase(SortByPrice))
+        {
+            // Products without a current price go last in both directions.
+            var withPriceFirst = OrderBy(ordered, products, x => x.CurrentPrice == null, descending: false);
+            return OrderBy(withPriceFirst, products, x => x.CurrentPrice?.ActualPrice.Amount ?? 0m, descending);
+        }
+
+        return ordered;
     }
 
     private static IOrderedEnumerable<PurchasedProduct> OrderBy<TKey>(
