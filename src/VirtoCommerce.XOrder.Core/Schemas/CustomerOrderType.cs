@@ -120,7 +120,7 @@ namespace VirtoCommerce.XOrder.Core.Schemas
             ExtendableField<NonNullGraphType<ListGraphType<NonNullGraphType<OrderLineItemType>>>>(nameof(CustomerOrder.Items),
                 resolve: x => x.Source.Order.Items);
             ExtendableField<NonNullGraphType<ListGraphType<NonNullGraphType<StringGraphType>>>>("matchedLineItemIds",
-                "Ids of the line items whose product name or SKU contain every word of the search keyword. Empty without a keyword, and when no single line holds every word.",
+                "Ids of the line items that match the search keyword. Empty without a keyword.",
                 resolve: x => x.Source.MatchedLineItemIds ?? []);
             ExtendableField<NonNullGraphType<ListGraphType<NonNullGraphType<PaymentInType>>>>(nameof(CustomerOrder.InPayments),
                 arguments: new QueryArguments(

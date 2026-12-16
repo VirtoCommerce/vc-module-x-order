@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using FluentAssertions;
 using Moq;
@@ -176,6 +177,23 @@ public class SearchOrderQueryHandlerTests
     }
 
     [Fact]
+    public async System.Threading.Tasks.Task Handle_SeveralOrders_ReturnsMatchedLinesOfEachOrder()
+    {
+        _searchPhraseParserMock
+            .Setup(x => x.Parse("cola"))
+            .Returns(new SearchPhraseParseResult { Keyword = "cola", Filters = [] });
+
+        var aggregates = SetupOrders(
+            new CustomerOrder { Id = "order-1", Items = [new LineItem { Id = "line-1", Name = "Cola Zero crate" }] },
+            new CustomerOrder { Id = "order-2", Items = [new LineItem { Id = "line-2", Name = "Pepsi can" }] });
+
+        await CreateHandler().Handle(new SearchCustomerOrderQuery { Filter = "cola" }, CancellationToken.None);
+
+        aggregates[0].MatchedLineItemIds.Should().Equal("line-1");
+        aggregates[1].MatchedLineItemIds.Should().BeEmpty();
+    }
+
+    [Fact]
     public void Clone_MatchedLineItemIds_AreCopied()
     {
         var aggregate = new CustomerOrderAggregate(null, null).GrabCustomerOrder(new CustomerOrder { Id = "order-1" }, null, null, null);
@@ -189,17 +207,23 @@ public class SearchOrderQueryHandlerTests
 
     private CustomerOrderAggregate SetupOrder(params LineItem[] items)
     {
-        var order = new CustomerOrder { Id = "order-1", Items = items };
-        var aggregate = new CustomerOrderAggregate(null, null).GrabCustomerOrder(order, null, null, null);
+        return SetupOrders(new CustomerOrder { Id = "order-1", Items = items })[0];
+    }
+
+    private IList<CustomerOrderAggregate> SetupOrders(params CustomerOrder[] orders)
+    {
+        var aggregates = orders
+            .Select(x => new CustomerOrderAggregate(null, null).GrabCustomerOrder(x, null, null, null))
+            .ToList();
 
         _searchServiceMock
             .Setup(x => x.SearchCustomerOrdersAsync(It.IsAny<CustomerOrderIndexedSearchCriteria>()))
-            .ReturnsAsync(new CustomerOrderIndexedSearchResult { TotalCount = 1, Results = [order] });
+            .ReturnsAsync(new CustomerOrderIndexedSearchResult { TotalCount = orders.Length, Results = orders });
 
         _aggregateRepositoryMock
             .Setup(x => x.GetAggregatesFromOrdersAsync(It.IsAny<IList<CustomerOrder>>(), It.IsAny<string>()))
-            .ReturnsAsync([aggregate]);
+            .ReturnsAsync(aggregates);
 
-        return aggregate;
+        return aggregates;
     }
 }
