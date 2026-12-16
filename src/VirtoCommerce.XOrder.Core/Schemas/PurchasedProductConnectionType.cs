@@ -13,7 +13,7 @@ public class PurchasedProductConnectionType<TNodeType> : ConnectionType<TNodeTyp
     {
         Field<NonNullGraphType<ListGraphType<NonNullGraphType<PurchasedProductQuickFilterType>>>>("quickFilters")
             .Description("Quick filters with the number of products each returns")
-            .Resolve(context => ((PurchasedProductConnection<PurchasedProduct>)context.Source).QuickFilters);
+            .Resolve(context => ((PurchasedProductConnection<ExpPurchasedProduct>)context.Source).QuickFilters);
     }
 }
 

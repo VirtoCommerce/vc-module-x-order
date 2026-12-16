@@ -3,10 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using GraphQL;
 using MediatR;
+using VirtoCommerce.CoreModule.Core.Currency;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Settings;
 using VirtoCommerce.StoreModule.Core.Services;
+using VirtoCommerce.Xapi.Core.Helpers;
 using VirtoCommerce.Xapi.Core.Infrastructure;
 using VirtoCommerce.Xapi.Core.Models;
 using VirtoCommerce.XCatalog.Core.Models;
@@ -54,9 +57,6 @@ public class SearchPurchasedProductsQueryHandler :
     /// </summary>
     protected virtual IList<string> ProductIncludeFields => _productIncludeFields;
 
-    /// <summary>
-    /// How many products one catalog request loads.
-    /// </summary>
     protected virtual int ProductBatchSize => DefaultProductBatchSize;
 
     /// <summary>
@@ -77,7 +77,7 @@ public class SearchPurchasedProductsQueryHandler :
         criteria.CustomerId = request.CustomerId ?? request.UserId;
         criteria.OrganizationId = request.OrganizationId;
 
-        return SearchAsync(request, criteria);
+        return SearchAsync(request, criteria, cancellationToken);
     }
 
     public virtual Task<SearchPurchasedProductsResponse> Handle(SearchOrganizationPurchasedProductsQuery request, CancellationToken cancellationToken)
@@ -86,11 +86,21 @@ public class SearchPurchasedProductsQueryHandler :
         criteria.StoreId = request.StoreId;
         criteria.OrganizationId = request.OrganizationId;
 
-        return SearchAsync(request, criteria);
+        return SearchAsync(request, criteria, cancellationToken);
     }
 
-    protected virtual async Task<SearchPurchasedProductsResponse> SearchAsync(SearchPurchasedProductsQuery request, PurchasedProductCriteria criteria)
+    protected virtual async Task<SearchPurchasedProductsResponse> SearchAsync(SearchPurchasedProductsQuery request, PurchasedProductCriteria criteria, CancellationToken cancellationToken)
     {
+        if (string.IsNullOrEmpty(criteria.StoreId))
+        {
+            throw new ExecutionError("Store Id is required.") { Code = Constants.ValidationErrorCode };
+        }
+
+        if (string.IsNullOrEmpty(criteria.CustomerId) && string.IsNullOrEmpty(criteria.OrganizationId))
+        {
+            throw new ExecutionError("Organization Id is required.") { Code = Constants.ValidationErrorCode };
+        }
+
         var lines = await _purchasedProductLineService.GetLinesAsync(criteria);
 
         if (!request.ProductIds.IsNullOrEmpty())
@@ -101,7 +111,7 @@ public class SearchPurchasedProductsQueryHandler :
 
         var products = GroupByProduct(lines);
 
-        await LoadCurrentProductsAsync(request, products);
+        await LoadCurrentProductsAsync(request, products, cancellationToken);
 
         var lowStockThreshold = await GetLowStockThresholdAsync(request.StoreId);
         var now = DateTime.UtcNow;
@@ -123,9 +133,9 @@ public class SearchPurchasedProductsQueryHandler :
         };
     }
 
-    protected virtual IList<PurchasedProduct> GroupByProduct(IEnumerable<PurchasedProductLine> lines)
+    protected virtual IList<ExpPurchasedProduct> GroupByProduct(IEnumerable<PurchasedProductLine> lines)
     {
-        var result = new List<PurchasedProduct>();
+        var result = new List<ExpPurchasedProduct>();
 
         foreach (var group in lines.Where(x => !string.IsNullOrEmpty(x.ProductId)).GroupBy(x => x.ProductId, StringComparer.OrdinalIgnoreCase))
         {
@@ -144,7 +154,7 @@ public class SearchPurchasedProductsQueryHandler :
 
             var lastLine = countedLines[0];
 
-            var product = AbstractTypeFactory<PurchasedProduct>.TryCreateInstance();
+            var product = AbstractTypeFactory<ExpPurchasedProduct>.TryCreateInstance();
             product.ProductId = lastLine.ProductId;
             product.Name = lastLine.Name;
             product.Sku = lastLine.Sku;
@@ -188,7 +198,7 @@ public class SearchPurchasedProductsQueryHandler :
         return Math.Max(1, (int)Math.Round(averageDays, MidpointRounding.AwayFromZero));
     }
 
-    protected virtual async Task LoadCurrentProductsAsync(SearchPurchasedProductsQuery request, IList<PurchasedProduct> products)
+    protected virtual async Task LoadCurrentProductsAsync(SearchPurchasedProductsQuery request, IList<ExpPurchasedProduct> products, CancellationToken cancellationToken)
     {
         if (products.Count == 0)
         {
@@ -208,7 +218,7 @@ public class SearchPurchasedProductsQueryHandler :
             query.CultureName = request.CultureName;
             query.IncludeFields = ProductIncludeFields;
 
-            var response = await _mediator.Send(query);
+            var response = await _mediator.Send(query, cancellationToken);
 
             foreach (var expProduct in response.Products ?? [])
             {
@@ -228,7 +238,7 @@ public class SearchPurchasedProductsQueryHandler :
             ?? Convert.ToInt32(XOrderSettings.PurchasedProductsLowStockThreshold.DefaultValue);
     }
 
-    protected virtual void EvaluateFlags(PurchasedProduct product, SearchPurchasedProductsQuery request, int lowStockThreshold, DateTime now)
+    protected virtual void EvaluateFlags(ExpPurchasedProduct product, SearchPurchasedProductsQuery request, int lowStockThreshold, DateTime now)
     {
         var expProduct = product.Product;
 
@@ -256,7 +266,7 @@ public class SearchPurchasedProductsQueryHandler :
             ?.ToString();
     }
 
-    protected virtual ProductPrice GetCurrentPrice(PurchasedProduct product)
+    protected virtual ProductPrice GetCurrentPrice(ExpPurchasedProduct product)
     {
         return product.Product?.AllPrices?.FirstOrDefault();
     }
@@ -271,10 +281,20 @@ public class SearchPurchasedProductsQueryHandler :
             return false;
         }
 
-        return Math.Abs(currentPrice.ActualPrice.Amount - paid) / paid >= PriceChangeThreshold;
+        return Math.Abs(GetComparablePrice(currentPrice, lastLine.Quantity).Amount - paid) / paid >= PriceChangeThreshold;
     }
 
-    protected virtual bool MatchesKeyword(PurchasedProduct product, string keyword)
+    /// <summary>
+    /// Catalog promotions apply to the nominal price only, so it is used until the quantity reaches a volume tier.
+    /// </summary>
+    protected virtual Money GetComparablePrice(ProductPrice currentPrice, int quantity)
+    {
+        var tierPrice = currentPrice.GetTierPrice(quantity);
+
+        return tierPrice.Quantity > (currentPrice.MinQuantity ?? 1) ? tierPrice.ActualPrice : currentPrice.ActualPrice;
+    }
+
+    protected virtual bool MatchesKeyword(ExpPurchasedProduct product, string keyword)
     {
         if (string.IsNullOrWhiteSpace(keyword))
         {
@@ -287,7 +307,7 @@ public class SearchPurchasedProductsQueryHandler :
         return words.All(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
     }
 
-    protected virtual bool MatchesQuickFilter(PurchasedProduct product, string quickFilter)
+    protected virtual bool MatchesQuickFilter(ExpPurchasedProduct product, string quickFilter)
     {
         if (string.IsNullOrEmpty(quickFilter) || quickFilter.EqualsIgnoreCase(PurchasedProductQuickFilter.All))
         {
@@ -312,7 +332,7 @@ public class SearchPurchasedProductsQueryHandler :
         return false;
     }
 
-    protected virtual IList<PurchasedProductQuickFilter> GetQuickFilters(IList<PurchasedProduct> products)
+    protected virtual IList<PurchasedProductQuickFilter> GetQuickFilters(IList<ExpPurchasedProduct> products)
     {
         string[] names =
         [
@@ -333,7 +353,7 @@ public class SearchPurchasedProductsQueryHandler :
             .ToList();
     }
 
-    protected virtual IEnumerable<PurchasedProduct> Sort(IEnumerable<PurchasedProduct> products, string sort)
+    protected virtual IEnumerable<ExpPurchasedProduct> Sort(IEnumerable<ExpPurchasedProduct> products, string sort)
     {
         var sortInfos = SortInfo.Parse(sort).ToList();
         if (sortInfos.Count == 0)
@@ -341,7 +361,7 @@ public class SearchPurchasedProductsQueryHandler :
             sortInfos.Add(new SortInfo { SortColumn = SortByLastOrderedDate, SortDirection = SortDirection.Descending });
         }
 
-        IOrderedEnumerable<PurchasedProduct> result = null;
+        IOrderedEnumerable<ExpPurchasedProduct> result = null;
 
         foreach (var sortInfo in sortInfos)
         {
@@ -355,7 +375,7 @@ public class SearchPurchasedProductsQueryHandler :
     /// <summary>
     /// Adds one sort column; an unknown column leaves the order as it is.
     /// </summary>
-    protected virtual IOrderedEnumerable<PurchasedProduct> SortBy(IOrderedEnumerable<PurchasedProduct> ordered, IEnumerable<PurchasedProduct> products, SortInfo sortInfo)
+    protected virtual IOrderedEnumerable<ExpPurchasedProduct> SortBy(IOrderedEnumerable<ExpPurchasedProduct> ordered, IEnumerable<ExpPurchasedProduct> products, SortInfo sortInfo)
     {
         var descending = sortInfo.SortDirection == SortDirection.Descending;
 
@@ -389,10 +409,10 @@ public class SearchPurchasedProductsQueryHandler :
         return ordered;
     }
 
-    private static IOrderedEnumerable<PurchasedProduct> OrderBy<TKey>(
-        IOrderedEnumerable<PurchasedProduct> ordered,
-        IEnumerable<PurchasedProduct> source,
-        Func<PurchasedProduct, TKey> keySelector,
+    private static IOrderedEnumerable<ExpPurchasedProduct> OrderBy<TKey>(
+        IOrderedEnumerable<ExpPurchasedProduct> ordered,
+        IEnumerable<ExpPurchasedProduct> source,
+        Func<ExpPurchasedProduct, TKey> keySelector,
         bool descending,
         IComparer<TKey> comparer = null)
     {

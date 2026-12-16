@@ -9,7 +9,7 @@ namespace VirtoCommerce.XOrder.Core.Models;
 /// A product the buyer has bought, aggregated across the orders in their scope.
 /// Counts, totals and "last" values come from orders that were not cancelled.
 /// </summary>
-public class PurchasedProduct
+public class ExpPurchasedProduct
 {
     public string ProductId { get; set; }
     public string Name { get; set; }
@@ -48,7 +48,7 @@ public class PurchasedProduct
     public ExpProduct Product { get; set; }
 
     /// <summary>
-    /// The price the buyer would pay now; null when the product is no longer sold.
+    /// The price the buyer would pay now; null when the catalog has no price for it.
     /// </summary>
     public ProductPrice CurrentPrice { get; set; }
 

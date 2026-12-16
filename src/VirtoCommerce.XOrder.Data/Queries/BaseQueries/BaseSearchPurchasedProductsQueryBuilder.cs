@@ -43,7 +43,7 @@ public abstract class BaseSearchPurchasedProductsQueryBuilder<TQuery> : QueryBui
         builder.ResolveAsync(async context =>
         {
             var (query, response) = await Resolve(context);
-            return new PurchasedProductConnection<PurchasedProduct>(response.Results, query.Skip, query.Take, response.TotalCount)
+            return new PurchasedProductConnection<ExpPurchasedProduct>(response.Results, query.Skip, query.Take, response.TotalCount)
             {
                 QuickFilters = response.QuickFilters,
             };

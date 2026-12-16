@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
+using GraphQL;
 using MediatR;
 using Moq;
 using VirtoCommerce.CatalogModule.Core.Model;
@@ -184,6 +185,20 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     [Theory]
+    [InlineData(100, "8", false)]
+    [InlineData(100, "10", true)]
+    [InlineData(1, "10", false)]
+    public async Task Handle_PriceChanged_ComparesWithTheTierOfTheLastQuantity(int quantity, string pricePaid, bool expectedChanged)
+    {
+        AddLine("o1", "1", daysAgo: 3, "p1", quantity, decimal.Parse(pricePaid, CultureInfo.InvariantCulture));
+        AddCatalogProduct("p1", price: 10m, tierPrices: [(1, 10m), (100, 8m)]);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        response.Results.Single().IsPriceChanged.Should().Be(expectedChanged);
+    }
+
+    [Theory]
     [InlineData(true, 30, 30, true)]
     [InlineData(true, 0, 30, true)]
     [InlineData(true, 31, 30, false)]
@@ -318,6 +333,21 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     [Fact]
+    public async Task Handle_MoreProductsThanOneCatalogBatch_LoadsAllInBatches()
+    {
+        for (var i = 1; i <= 150; i++)
+        {
+            AddLine($"o{i}", $"{i}", daysAgo: 1, $"p{i}", quantity: 1, price: 10m);
+            AddCatalogProduct($"p{i}", price: 10m);
+        }
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { Take = 150 });
+
+        response.Results.Should().HaveCount(150).And.OnlyContain(x => x.CurrentPrice != null);
+        _mediatorMock.Verify(x => x.Send(It.IsAny<LoadProductsQuery>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
     public async Task Handle_CustomerQuery_ReadsTheCustomersOrdersWithinTheirOrganization()
     {
         await SearchAsync(new SearchCustomerPurchasedProductsQuery { CustomerId = UserId, OrganizationId = "org" });
@@ -334,6 +364,25 @@ public class SearchPurchasedProductsQueryHandlerTests
 
         _criteria.CustomerId.Should().BeNull();
         _criteria.OrganizationId.Should().Be("org");
+    }
+
+    [Fact]
+    public async Task Handle_OrganizationQueryWithoutOrganization_ReturnsValidationError()
+    {
+        var act = () => SearchAsync(new SearchOrganizationPurchasedProductsQuery());
+
+        await act.Should().ThrowAsync<ExecutionError>();
+        _lineServiceMock.Verify(x => x.GetLinesAsync(It.IsAny<PurchasedProductCriteria>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_EmptyStoreId_ReturnsValidationError()
+    {
+        var handler = new SearchPurchasedProductsQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object);
+
+        var act = () => handler.Handle(new SearchCustomerPurchasedProductsQuery { StoreId = string.Empty, UserId = UserId }, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ExecutionError>();
     }
 
     private async Task<SearchPurchasedProductsResponse> SearchAsync(SearchPurchasedProductsQuery query)
@@ -386,8 +435,11 @@ public class SearchPurchasedProductsQueryHandlerTests
         });
     }
 
-    private void AddCatalogProduct(string productId, decimal price, long inStock = 1000, bool trackInventory = true, string brand = null)
+    private void AddCatalogProduct(string productId, decimal price, long inStock = 1000, bool trackInventory = true, string brand = null,
+        (long Quantity, decimal Price)[] tierPrices = null)
     {
+        var listPrice = new Money(price, Usd);
+
         var indexedProduct = new CatalogProduct
         {
             Id = productId,
@@ -400,7 +452,14 @@ public class SearchPurchasedProductsQueryHandlerTests
         _catalogProducts.Add(new ExpProduct
         {
             IndexedProduct = indexedProduct,
-            AllPrices = [new ProductPrice(Usd) { ListPrice = new Money(price, Usd) }],
+            AllPrices =
+            [
+                new ProductPrice(Usd)
+                {
+                    ListPrice = listPrice,
+                    TierPrices = tierPrices?.Select(x => new TierPrice(listPrice, new Money(x.Price, Usd), x.Quantity)).ToList() ?? [],
+                },
+            ],
             AllInventories = [new InventoryInfo { InStockQuantity = inStock }],
         });
     }

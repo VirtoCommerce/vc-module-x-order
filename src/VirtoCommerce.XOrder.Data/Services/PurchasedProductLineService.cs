@@ -67,7 +67,6 @@ public class PurchasedProductLineService : IPurchasedProductLineService
         using var repository = _repositoryFactory();
 
         // One projection of the scope's line items: no order graph is loaded, so the cost grows with the number of lines only.
-        // A plain join rather than SelectMany over order.Items, which EF translates to APPLY/LATERAL that not every provider supports.
         return await BuildQuery(repository, criteria)
             .Join(
                 repository.LineItems.Where(item => !item.IsGift && item.ProductId != null),

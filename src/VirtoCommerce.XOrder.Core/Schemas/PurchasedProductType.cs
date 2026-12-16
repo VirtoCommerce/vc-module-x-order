@@ -6,7 +6,7 @@ using VirtoCommerce.XOrder.Core.Models;
 
 namespace VirtoCommerce.XOrder.Core.Schemas;
 
-public class PurchasedProductType : ExtendableGraphType<PurchasedProduct>
+public class PurchasedProductType : ExtendableGraphType<ExpPurchasedProduct>
 {
     public PurchasedProductType()
     {
@@ -40,14 +40,14 @@ public class PurchasedProductType : ExtendableGraphType<PurchasedProduct>
             .Resolve(context => context.Source.LastLine.PlacedPriceWithTax.ToMoney(context.GetCurrencyByCode(context.Source.LastLine.Currency)));
 
         Field<PriceType>("currentPrice")
-            .Description("Price of the product now; null when it is no longer sold")
+            .Description("Price of the product now; null when the catalog has no price for it")
             .Resolve(context => context.Source.CurrentPrice);
 
         Field(x => x.AvailableQuantity, nullable: true).Description("Units available now; null when the product is no longer in the catalog or its stock is not tracked");
 
         Field(x => x.ReorderIntervalDays, nullable: true).Description("Average days between orders of the product");
         Field(x => x.IsReorderDue, nullable: false).Description("The usual time between orders of the product has (almost) passed since the last one");
-        Field(x => x.IsPriceChanged, nullable: false).Description("The current price differs from the last price paid");
+        Field(x => x.IsPriceChanged, nullable: false).Description("The current price for the last ordered quantity differs from the last price paid");
         Field(x => x.IsLowStock, nullable: false).Description("Stock is at or below the store's low stock threshold");
 
         Field<NonNullGraphType<ListGraphType<NonNullGraphType<PurchasedProductOrderType>>>>("orders")
