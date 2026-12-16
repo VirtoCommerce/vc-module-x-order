@@ -29,6 +29,10 @@ public class SearchPurchasedProductsQueryHandler :
     public const string SortByName = "name";
     public const string SortByPrice = "price";
 
+    private const int DefaultProductBatchSize = 100;
+    private const double DefaultReorderDueRatio = 0.85;
+    private const decimal DefaultPriceChangeThreshold = 0.005m;
+
     private static readonly string[] _productIncludeFields = ["price", "availabilityData", "properties"];
 
     private readonly IPurchasedProductLineService _purchasedProductLineService;
@@ -53,17 +57,17 @@ public class SearchPurchasedProductsQueryHandler :
     /// <summary>
     /// How many products one catalog request loads.
     /// </summary>
-    protected virtual int ProductBatchSize => 100;
+    protected virtual int ProductBatchSize => DefaultProductBatchSize;
 
     /// <summary>
     /// Share of the usual interval between orders after which a product counts as due for reorder.
     /// </summary>
-    protected virtual double ReorderDueRatio => 0.85;
+    protected virtual double ReorderDueRatio => DefaultReorderDueRatio;
 
     /// <summary>
     /// Relative difference between the current price and the last price paid from which the price counts as changed.
     /// </summary>
-    protected virtual decimal PriceChangeThreshold => 0.005m;
+    protected virtual decimal PriceChangeThreshold => DefaultPriceChangeThreshold;
 
     public virtual Task<SearchPurchasedProductsResponse> Handle(SearchCustomerPurchasedProductsQuery request, CancellationToken cancellationToken)
     {

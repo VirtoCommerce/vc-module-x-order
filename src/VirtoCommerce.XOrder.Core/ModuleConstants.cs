@@ -11,6 +11,7 @@ namespace VirtoCommerce.XOrder.Core
             {
                 public const string ShippingAddressPolicyDisabled = "Disabled";
                 public const string ShippingAddressPolicyPreviousOrder = "Previous Order Address";
+                public const int DefaultPurchasedProductsLowStockThreshold = 50;
 
                 public static SettingDescriptor ShippingAddressPolicy { get; } = new SettingDescriptor
                 {
@@ -35,7 +36,7 @@ namespace VirtoCommerce.XOrder.Core
                     Name = "XOrder.PurchasedProductsLowStockThreshold",
                     ValueType = SettingValueType.Integer,
                     GroupName = "Orders|General",
-                    DefaultValue = 50,
+                    DefaultValue = DefaultPurchasedProductsLowStockThreshold,
                 };
 
                 public static IEnumerable<SettingDescriptor> AllSettings
