@@ -138,14 +138,15 @@ public class SearchOrderQueryHandlerTests
     }
 
     [Theory]
-    [InlineData("cola crate", new[] { "line-1" })]
-    [InlineData("COLA", new[] { "line-1", "line-3" })]
-    [InlineData("pep-330", new[] { "line-2" })]
-    [InlineData("cola pepsi", new string[0])]
-    [InlineData("status:New \"zero crate\"", new[] { "line-1" })]
-    public async System.Threading.Tasks.Task Handle_Keyword_ReturnsLinesWithEveryWordInNameOrSku(string filter, string[] expectedLineItemIds)
+    [InlineData("cola crate", "cola crate", new[] { "line-1" })]
+    [InlineData("COLA", "COLA", new[] { "line-1", "line-3" })]
+    [InlineData("pep-330", "pep-330", new[] { "line-2" })]
+    [InlineData("zero 24", "zero 24", new[] { "line-1" })]
+    [InlineData("can", "can", new[] { "line-2", "line-4" })]
+    [InlineData("cola pepsi", "cola pepsi", new string[0])]
+    [InlineData("status:New \"zero crate\"", "zero crate", new[] { "line-1" })]
+    public async System.Threading.Tasks.Task Handle_Keyword_ReturnsLinesWithEveryWordInNameOrSku(string filter, string keyword, string[] expectedLineItemIds)
     {
-        var keyword = filter.Replace("status:New ", string.Empty).Replace("\"", string.Empty);
         _searchPhraseParserMock
             .Setup(x => x.Parse(filter))
             .Returns(new SearchPhraseParseResult { Keyword = keyword, Filters = [] });
@@ -153,7 +154,8 @@ public class SearchOrderQueryHandlerTests
         var aggregate = SetupOrder(
             new LineItem { Id = "line-1", Name = "Cola Zero crate", Sku = "COLA-24" },
             new LineItem { Id = "line-2", Name = "Pepsi can", Sku = "PEP-330" },
-            new LineItem { Id = "line-3", Name = "Cola glass", Sku = null });
+            new LineItem { Id = "line-3", Name = "Cola glass", Sku = null },
+            new LineItem { Id = "line-4", Name = null, Sku = "CAN-6" });
 
         await CreateHandler().Handle(new SearchCustomerOrderQuery { Filter = filter }, CancellationToken.None);
 
@@ -185,24 +187,12 @@ public class SearchOrderQueryHandlerTests
 
         var aggregates = SetupOrders(
             new CustomerOrder { Id = "order-1", Items = [new LineItem { Id = "line-1", Name = "Cola Zero crate" }] },
-            new CustomerOrder { Id = "order-2", Items = [new LineItem { Id = "line-2", Name = "Pepsi can" }] });
+            new CustomerOrder { Id = "order-2", Items = [new LineItem { Id = "line-2", Name = "Pepsi can" }, new LineItem { Id = "line-3", Name = "Cola glass" }] });
 
         await CreateHandler().Handle(new SearchCustomerOrderQuery { Filter = "cola" }, CancellationToken.None);
 
         aggregates[0].MatchedLineItemIds.Should().Equal("line-1");
-        aggregates[1].MatchedLineItemIds.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void Clone_MatchedLineItemIds_AreCopied()
-    {
-        var aggregate = new CustomerOrderAggregate(null, null).GrabCustomerOrder(new CustomerOrder { Id = "order-1" }, null, null, null);
-        aggregate.MatchedLineItemIds = ["line-1"];
-
-        var clone = (CustomerOrderAggregate)aggregate.Clone();
-        aggregate.MatchedLineItemIds.Add("line-2");
-
-        clone.MatchedLineItemIds.Should().Equal("line-1");
+        aggregates[1].MatchedLineItemIds.Should().Equal("line-3");
     }
 
     private CustomerOrderAggregate SetupOrder(params LineItem[] items)

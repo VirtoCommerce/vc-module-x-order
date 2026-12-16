@@ -95,7 +95,7 @@ namespace VirtoCommerce.XOrder.Data.Queries
 
             foreach (var aggregate in aggregates)
             {
-                aggregate.MatchedLineItemIds = aggregate.Order?.Items?
+                aggregate.MatchedLineItemIds = aggregate.Order.Items?
                     .Where(x => IsLineItemMatched(x, keywordWords))
                     .Select(x => x.Id)
                     .ToList() ?? [];
