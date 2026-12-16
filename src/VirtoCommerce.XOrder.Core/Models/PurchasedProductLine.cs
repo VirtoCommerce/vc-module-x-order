@@ -2,9 +2,6 @@ using System;
 
 namespace VirtoCommerce.XOrder.Core.Models;
 
-/// <summary>
-/// One purchase of a product: a line item of an order in the buyer's scope.
-/// </summary>
 public class PurchasedProductLine
 {
     public string OrderId { get; set; }

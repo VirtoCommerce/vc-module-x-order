@@ -175,9 +175,6 @@ public class SearchPurchasedProductsQueryHandler :
         return result;
     }
 
-    /// <summary>
-    /// Average days between the days the product was ordered, or null until it was ordered on two different days.
-    /// </summary>
     protected virtual int? GetReorderIntervalDays(IList<PurchasedProductLine> countedLines)
     {
         var orderDays = countedLines

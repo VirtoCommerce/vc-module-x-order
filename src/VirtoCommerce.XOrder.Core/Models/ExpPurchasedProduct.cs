@@ -23,9 +23,6 @@ public class ExpPurchasedProduct
     public int Quantity { get; set; }
 
     public DateTime LastOrderedDate { get; set; }
-    /// <summary>
-    /// A line of the last order with the product: its price is the last price paid.
-    /// </summary>
     public PurchasedProductLine LastLine { get; set; }
 
     /// <summary>
