@@ -1,11 +1,15 @@
+using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Model.Search;
 using VirtoCommerce.OrdersModule.Core.Search.Indexed;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.SearchModule.Core.Services;
 using VirtoCommerce.Xapi.Core.Infrastructure;
+using VirtoCommerce.XOrder.Core;
 using VirtoCommerce.XOrder.Core.Models;
 using VirtoCommerce.XOrder.Core.Queries;
 using VirtoCommerce.XOrder.Core.Services;
@@ -47,6 +51,7 @@ namespace VirtoCommerce.XOrder.Data.Queries
 
             var searchResult = await _customerOrderSearchService.SearchCustomerOrdersAsync(searchCriteria);
             var aggregates = await _customerOrderAggregateRepository.GetAggregatesFromOrdersAsync(searchResult.Results, request.CultureName);
+            SetMatchedLineItems(aggregates, searchCriteria);
 
             var context = CreateFacetMappingContext(request);
             var facets = searchResult.Aggregations?.Select((x, i) =>
@@ -63,6 +68,50 @@ namespace VirtoCommerce.XOrder.Data.Queries
                 Results = aggregates,
                 Facets = facets,
             };
+        }
+
+        protected virtual IList<string> GetKeywordWords(string searchPhrase)
+        {
+            if (string.IsNullOrWhiteSpace(searchPhrase))
+            {
+                return [];
+            }
+
+            var keyword = _searchPhraseParser.Parse(searchPhrase)?.Keyword;
+
+            return keyword?
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList() ?? [];
+        }
+
+        protected virtual void SetMatchedLineItems(IList<CustomerOrderAggregate> aggregates, CustomerOrderIndexedSearchCriteria criteria)
+        {
+            var keywordWords = GetKeywordWords(criteria.Keyword);
+
+            if (keywordWords.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var aggregate in aggregates)
+            {
+                var lineItems = aggregate.Order.Items ?? [];
+                var matchedLineItems = lineItems.Where(x => keywordWords.All(word => IsLineItemMatched(x, word))).ToList();
+
+                // The index also finds an order whose words are spread over several lines
+                if (matchedLineItems.Count == 0)
+                {
+                    matchedLineItems = lineItems.Where(x => keywordWords.Any(word => IsLineItemMatched(x, word))).ToList();
+                }
+
+                aggregate.MatchedLineItemIds = matchedLineItems.Select(x => x.Id).ToList();
+            }
+        }
+
+        protected virtual bool IsLineItemMatched(LineItem lineItem, string keywordWord)
+        {
+            return lineItem.Name?.Contains(keywordWord, StringComparison.OrdinalIgnoreCase) == true ||
+                lineItem.Sku?.Contains(keywordWord, StringComparison.OrdinalIgnoreCase) == true;
         }
 
         protected virtual OrderFacetMappingContext CreateFacetMappingContext(SearchOrderQuery request)
