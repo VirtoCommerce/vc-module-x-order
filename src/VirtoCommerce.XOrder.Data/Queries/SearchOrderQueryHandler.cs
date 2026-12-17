@@ -95,21 +95,23 @@ namespace VirtoCommerce.XOrder.Data.Queries
 
             foreach (var aggregate in aggregates)
             {
-                aggregate.MatchedLineItemIds = aggregate.Order.Items?
-                    .Where(x => IsLineItemMatched(x, keywordWords))
-                    .Select(x => x.Id)
-                    .ToList() ?? [];
+                var lineItems = aggregate.Order.Items ?? [];
+                var matchedLineItems = lineItems.Where(x => keywordWords.All(word => IsLineItemMatched(x, word))).ToList();
+
+                // The index also finds an order whose words are spread over several lines
+                if (matchedLineItems.Count == 0)
+                {
+                    matchedLineItems = lineItems.Where(x => keywordWords.Any(word => IsLineItemMatched(x, word))).ToList();
+                }
+
+                aggregate.MatchedLineItemIds = matchedLineItems.Select(x => x.Id).ToList();
             }
         }
 
-        /// <summary>
-        /// The index finds an order when the words are anywhere in it; a line is reported only when it holds every word itself.
-        /// </summary>
-        protected virtual bool IsLineItemMatched(LineItem lineItem, IList<string> keywordWords)
+        protected virtual bool IsLineItemMatched(LineItem lineItem, string keywordWord)
         {
-            return keywordWords.All(word =>
-                lineItem.Name?.Contains(word, StringComparison.OrdinalIgnoreCase) == true ||
-                lineItem.Sku?.Contains(word, StringComparison.OrdinalIgnoreCase) == true);
+            return lineItem.Name?.Contains(keywordWord, StringComparison.OrdinalIgnoreCase) == true ||
+                lineItem.Sku?.Contains(keywordWord, StringComparison.OrdinalIgnoreCase) == true;
         }
 
         protected virtual OrderFacetMappingContext CreateFacetMappingContext(SearchOrderQuery request)

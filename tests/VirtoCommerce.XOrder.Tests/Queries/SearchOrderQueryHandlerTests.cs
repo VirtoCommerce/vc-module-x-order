@@ -143,7 +143,7 @@ public class SearchOrderQueryHandlerTests
     [InlineData("pep-330", "pep-330", new[] { "line-2" })]
     [InlineData("zero 24", "zero 24", new[] { "line-1" })]
     [InlineData("can", "can", new[] { "line-2", "line-4" })]
-    [InlineData("cola pepsi", "cola pepsi", new string[0])]
+    [InlineData("sprite", "sprite", new string[0])]
     [InlineData("status:New \"zero crate\"", "zero crate", new[] { "line-1" })]
     public async System.Threading.Tasks.Task Handle_Keyword_ReturnsLinesWithEveryWordInNameOrSku(string filter, string keyword, string[] expectedLineItemIds)
     {
@@ -160,6 +160,23 @@ public class SearchOrderQueryHandlerTests
         await CreateHandler().Handle(new SearchCustomerOrderQuery { Filter = filter }, CancellationToken.None);
 
         aggregate.MatchedLineItemIds.Should().Equal(expectedLineItemIds);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task Handle_NoLineHasEveryWord_ReturnsLinesWithAnyWord()
+    {
+        _searchPhraseParserMock
+            .Setup(x => x.Parse("cola crate"))
+            .Returns(new SearchPhraseParseResult { Keyword = "cola crate", Filters = [] });
+
+        var aggregate = SetupOrder(
+            new LineItem { Id = "line-1", Name = "Cola Zero" },
+            new LineItem { Id = "line-2", Name = "Wooden crate" },
+            new LineItem { Id = "line-3", Name = "Pepsi can" });
+
+        await CreateHandler().Handle(new SearchCustomerOrderQuery { Filter = "cola crate" }, CancellationToken.None);
+
+        aggregate.MatchedLineItemIds.Should().Equal("line-1", "line-2");
     }
 
     [Theory]
