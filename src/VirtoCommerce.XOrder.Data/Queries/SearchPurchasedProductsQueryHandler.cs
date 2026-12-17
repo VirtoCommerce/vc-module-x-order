@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 using GraphQL;
 using MediatR;
 using VirtoCommerce.CoreModule.Core.Currency;
+using VirtoCommerce.OrdersModule.Core.Model;
+using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Settings;
 using VirtoCommerce.StoreModule.Core.Services;
@@ -16,7 +18,6 @@ using VirtoCommerce.XCatalog.Core.Models;
 using VirtoCommerce.XCatalog.Core.Queries;
 using VirtoCommerce.XOrder.Core.Models;
 using VirtoCommerce.XOrder.Core.Queries;
-using VirtoCommerce.XOrder.Core.Services;
 using static VirtoCommerce.XCatalog.Core.ModuleConstants;
 using XOrderSettings = VirtoCommerce.XOrder.Core.ModuleConstants.Settings.General;
 
@@ -71,7 +72,7 @@ public class SearchPurchasedProductsQueryHandler :
 
     public virtual Task<SearchPurchasedProductsResponse> Handle(SearchCustomerPurchasedProductsQuery request, CancellationToken cancellationToken)
     {
-        var criteria = AbstractTypeFactory<PurchasedProductCriteria>.TryCreateInstance();
+        var criteria = AbstractTypeFactory<PurchasedProductLinesRequest>.TryCreateInstance();
         criteria.StoreId = request.StoreId;
         // The authorization handler sets CustomerId, except for an Administrator, who is not checked: their own orders then.
         criteria.CustomerId = request.CustomerId ?? request.UserId;
@@ -82,14 +83,14 @@ public class SearchPurchasedProductsQueryHandler :
 
     public virtual Task<SearchPurchasedProductsResponse> Handle(SearchOrganizationPurchasedProductsQuery request, CancellationToken cancellationToken)
     {
-        var criteria = AbstractTypeFactory<PurchasedProductCriteria>.TryCreateInstance();
+        var criteria = AbstractTypeFactory<PurchasedProductLinesRequest>.TryCreateInstance();
         criteria.StoreId = request.StoreId;
         criteria.OrganizationId = request.OrganizationId;
 
         return SearchAsync(request, criteria, cancellationToken);
     }
 
-    protected virtual async Task<SearchPurchasedProductsResponse> SearchAsync(SearchPurchasedProductsQuery request, PurchasedProductCriteria criteria, CancellationToken cancellationToken)
+    protected virtual async Task<SearchPurchasedProductsResponse> SearchAsync(SearchPurchasedProductsQuery request, PurchasedProductLinesRequest criteria, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(criteria.StoreId))
         {

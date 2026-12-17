@@ -56,7 +56,6 @@ namespace VirtoCommerce.XOrder.Data.Extensions
             services.AddPipeline<ExternalOrderProducts>();
 
             services.AddScoped<IOrderProductResolver, OrderProductResolver>();
-            services.AddTransient<IPurchasedProductLineService, PurchasedProductLineService>();
 
             return services;
         }

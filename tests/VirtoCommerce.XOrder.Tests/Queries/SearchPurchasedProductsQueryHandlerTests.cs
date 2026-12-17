@@ -12,6 +12,8 @@ using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CoreModule.Core.Common;
 using VirtoCommerce.CoreModule.Core.Currency;
 using VirtoCommerce.InventoryModule.Core.Model;
+using VirtoCommerce.OrdersModule.Core.Model;
+using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.Platform.Core.Settings;
 using VirtoCommerce.StoreModule.Core.Model;
 using VirtoCommerce.StoreModule.Core.Services;
@@ -20,7 +22,6 @@ using VirtoCommerce.XCatalog.Core.Models;
 using VirtoCommerce.XCatalog.Core.Queries;
 using VirtoCommerce.XOrder.Core.Models;
 using VirtoCommerce.XOrder.Core.Queries;
-using VirtoCommerce.XOrder.Core.Services;
 using VirtoCommerce.XOrder.Data.Queries;
 using Xunit;
 using XOrderSettings = VirtoCommerce.XOrder.Core.ModuleConstants.Settings.General;
@@ -40,13 +41,13 @@ public class SearchPurchasedProductsQueryHandlerTests
 
     private readonly List<PurchasedProductLine> _lines = [];
     private readonly List<ExpProduct> _catalogProducts = [];
-    private PurchasedProductCriteria _criteria;
+    private PurchasedProductLinesRequest _criteria;
 
     public SearchPurchasedProductsQueryHandlerTests()
     {
         _lineServiceMock
-            .Setup(x => x.GetLinesAsync(It.IsAny<PurchasedProductCriteria>()))
-            .Callback<PurchasedProductCriteria>(criteria => _criteria = criteria)
+            .Setup(x => x.GetLinesAsync(It.IsAny<PurchasedProductLinesRequest>()))
+            .Callback<PurchasedProductLinesRequest>(criteria => _criteria = criteria)
             .ReturnsAsync(_lines);
 
         _mediatorMock
@@ -387,7 +388,7 @@ public class SearchPurchasedProductsQueryHandlerTests
         var act = () => SearchAsync(new SearchOrganizationPurchasedProductsQuery());
 
         await act.Should().ThrowAsync<ExecutionError>();
-        _lineServiceMock.Verify(x => x.GetLinesAsync(It.IsAny<PurchasedProductCriteria>()), Times.Never);
+        _lineServiceMock.Verify(x => x.GetLinesAsync(It.IsAny<PurchasedProductLinesRequest>()), Times.Never);
     }
 
     [Fact]
