@@ -96,19 +96,19 @@ namespace VirtoCommerce.XOrder.Data.Queries
             foreach (var aggregate in aggregates)
             {
                 var lineItems = aggregate.Order.Items ?? [];
-                var matchedLineItems = lineItems.Where(x => keywordWords.All(word => IsLineItemMatched(x, word))).ToList();
+                var matchedLineItems = lineItems.Where(x => keywordWords.All(word => IsLineItemMatched(x, word, criteria))).ToList();
 
                 // The index also finds an order whose words are spread over several lines
                 if (matchedLineItems.Count == 0)
                 {
-                    matchedLineItems = lineItems.Where(x => keywordWords.Any(word => IsLineItemMatched(x, word))).ToList();
+                    matchedLineItems = lineItems.Where(x => keywordWords.Any(word => IsLineItemMatched(x, word, criteria))).ToList();
                 }
 
                 aggregate.MatchedLineItemIds = matchedLineItems.Select(x => x.Id).ToList();
             }
         }
 
-        protected virtual bool IsLineItemMatched(LineItem lineItem, string keywordWord)
+        protected virtual bool IsLineItemMatched(LineItem lineItem, string keywordWord, CustomerOrderIndexedSearchCriteria criteria)
         {
             return lineItem.Name?.Contains(keywordWord, StringComparison.OrdinalIgnoreCase) == true ||
                 lineItem.Sku?.Contains(keywordWord, StringComparison.OrdinalIgnoreCase) == true;

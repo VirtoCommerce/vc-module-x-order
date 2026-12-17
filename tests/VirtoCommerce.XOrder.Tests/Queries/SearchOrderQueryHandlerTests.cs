@@ -199,17 +199,17 @@ public class SearchOrderQueryHandlerTests
     public async System.Threading.Tasks.Task Handle_SeveralOrders_ReturnsMatchedLinesOfEachOrder()
     {
         _searchPhraseParserMock
-            .Setup(x => x.Parse("cola"))
-            .Returns(new SearchPhraseParseResult { Keyword = "cola", Filters = [] });
+            .Setup(x => x.Parse("cola crate"))
+            .Returns(new SearchPhraseParseResult { Keyword = "cola crate", Filters = [] });
 
         var aggregates = SetupOrders(
-            new CustomerOrder { Id = "order-1", Items = [new LineItem { Id = "line-1", Name = "Cola Zero crate" }] },
-            new CustomerOrder { Id = "order-2", Items = [new LineItem { Id = "line-2", Name = "Pepsi can" }, new LineItem { Id = "line-3", Name = "Cola glass" }] });
+            new CustomerOrder { Id = "order-1", Items = [new LineItem { Id = "line-1", Name = "Cola Zero crate" }, new LineItem { Id = "line-2", Name = "Cola glass" }] },
+            new CustomerOrder { Id = "order-2", Items = [new LineItem { Id = "line-3", Name = "Cola Zero" }, new LineItem { Id = "line-4", Name = "Wooden crate" }, new LineItem { Id = "line-5", Name = "Pepsi can" }] });
 
-        await CreateHandler().Handle(new SearchCustomerOrderQuery { Filter = "cola" }, CancellationToken.None);
+        await CreateHandler().Handle(new SearchCustomerOrderQuery { Filter = "cola crate" }, CancellationToken.None);
 
         aggregates[0].MatchedLineItemIds.Should().Equal("line-1");
-        aggregates[1].MatchedLineItemIds.Should().Equal("line-3");
+        aggregates[1].MatchedLineItemIds.Should().Equal("line-3", "line-4");
     }
 
     private CustomerOrderAggregate SetupOrder(params LineItem[] items)
