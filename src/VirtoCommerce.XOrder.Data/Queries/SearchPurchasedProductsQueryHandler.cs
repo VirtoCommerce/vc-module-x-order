@@ -36,7 +36,7 @@ public class SearchPurchasedProductsQueryHandler :
     private const double DefaultReorderDueRatio = 0.85;
     private const decimal DefaultPriceChangeThreshold = 0.005m;
 
-    private static readonly string[] _productIncludeFields = ["price", "availabilityData", "properties"];
+    private static readonly string[] _productIncludeFields = ["price", "availabilityData", "availabilityData.isActive", "properties"];
 
     private readonly IPurchasedProductLineService _purchasedProductLineService;
     private readonly IMediator _mediator;
@@ -219,7 +219,8 @@ public class SearchPurchasedProductsQueryHandler :
 
             foreach (var expProduct in response.Products ?? [])
             {
-                if (productsById.TryGetValue(expProduct.Id, out var product))
+                // Loading by id, unlike a catalog search, also returns inactive products, which are no longer sold.
+                if (expProduct.IndexedProduct?.IsActive == true && productsById.TryGetValue(expProduct.Id, out var product))
                 {
                     product.Product = expProduct;
                 }

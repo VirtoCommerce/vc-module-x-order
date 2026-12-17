@@ -231,6 +231,21 @@ public class SearchPurchasedProductsQueryHandlerTests
         product.IsPriceChanged.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task Handle_InactiveProduct_HasNoCurrentPriceOrStock()
+    {
+        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m);
+        AddCatalogProduct("p1", price: 20m, isActive: false);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        var product = response.Results.Single();
+        product.Product.Should().BeNull();
+        product.CurrentPrice.Should().BeNull();
+        product.AvailableQuantity.Should().BeNull();
+        product.IsPriceChanged.Should().BeFalse();
+    }
+
     [Theory]
     [InlineData("drill", "p1")]
     [InlineData("SKU-2", "p2")]
@@ -436,13 +451,14 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     private void AddCatalogProduct(string productId, decimal price, long inStock = 1000, bool trackInventory = true, string brand = null,
-        (long Quantity, decimal Price)[] tierPrices = null)
+        (long Quantity, decimal Price)[] tierPrices = null, bool isActive = true)
     {
         var listPrice = new Money(price, Usd);
 
         var indexedProduct = new CatalogProduct
         {
             Id = productId,
+            IsActive = isActive,
             TrackInventory = trackInventory,
             Properties = brand == null
                 ? []
