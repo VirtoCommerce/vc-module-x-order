@@ -33,11 +33,13 @@ public class SearchPurchasedProductsQueryHandlerTests
     private const string StoreId = "store";
     private const string UserId = "user";
 
+    private static readonly DateTime Now = new(2026, 6, 15, 12, 0, 0, DateTimeKind.Utc);
     private static readonly Currency Usd = new(Language.InvariantLanguage, "USD") { RoundingPolicy = new DefaultMoneyRoundingPolicy() };
 
     private readonly Mock<IPurchasedProductLineService> _lineServiceMock = new();
     private readonly Mock<IMediator> _mediatorMock = new();
     private readonly Mock<IStoreService> _storeServiceMock = new();
+    private readonly TimeProvider _timeProvider = Mock.Of<TimeProvider>(x => x.GetUtcNow() == new DateTimeOffset(Now));
 
     private readonly List<PurchasedProductLine> _lines = [];
     private readonly List<ExpProduct> _catalogProducts = [];
@@ -394,7 +396,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_EmptyStoreId_ReturnsValidationError()
     {
-        var handler = new SearchPurchasedProductsQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object);
+        var handler = new SearchPurchasedProductsQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object, _timeProvider);
 
         var act = () => handler.Handle(new SearchCustomerPurchasedProductsQuery { StoreId = string.Empty, UserId = UserId }, CancellationToken.None);
 
@@ -408,7 +410,7 @@ public class SearchPurchasedProductsQueryHandlerTests
         query.CurrencyCode = Usd.Code;
         query.Take = query.Take == 0 ? 20 : query.Take;
 
-        var handler = new SearchPurchasedProductsQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object);
+        var handler = new SearchPurchasedProductsQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object, _timeProvider);
 
         return query switch
         {
@@ -438,7 +440,7 @@ public class SearchPurchasedProductsQueryHandlerTests
         {
             OrderId = orderId,
             OrderNumber = orderNumber,
-            OrderDate = DateTime.UtcNow.Date.AddDays(-daysAgo).AddHours(hour),
+            OrderDate = Now.Date.AddDays(-daysAgo).AddHours(hour),
             Status = isCancelled ? "Cancelled" : "Completed",
             IsCancelled = isCancelled,
             ProductId = productId,

@@ -42,15 +42,18 @@ public class SearchPurchasedProductsQueryHandler :
     private readonly IPurchasedProductLineService _purchasedProductLineService;
     private readonly IMediator _mediator;
     private readonly IStoreService _storeService;
+    private readonly TimeProvider _timeProvider;
 
     public SearchPurchasedProductsQueryHandler(
         IPurchasedProductLineService purchasedProductLineService,
         IMediator mediator,
-        IStoreService storeService)
+        IStoreService storeService,
+        TimeProvider timeProvider)
     {
         _purchasedProductLineService = purchasedProductLineService;
         _mediator = mediator;
         _storeService = storeService;
+        _timeProvider = timeProvider;
     }
 
     /// <summary>
@@ -115,7 +118,7 @@ public class SearchPurchasedProductsQueryHandler :
         await LoadCurrentProductsAsync(request, products, cancellationToken);
 
         var lowStockThreshold = await GetLowStockThresholdAsync(request.StoreId);
-        var now = DateTime.UtcNow;
+        var now = _timeProvider.GetUtcNow().UtcDateTime;
 
         foreach (var product in products)
         {
@@ -333,15 +336,7 @@ public class SearchPurchasedProductsQueryHandler :
 
     protected virtual IList<PurchasedProductQuickFilter> GetQuickFilters(IList<ExpPurchasedProduct> products)
     {
-        string[] names =
-        [
-            PurchasedProductQuickFilter.All,
-            PurchasedProductQuickFilter.ReorderDue,
-            PurchasedProductQuickFilter.PriceChanged,
-            PurchasedProductQuickFilter.LowStock,
-        ];
-
-        return names
+        return PurchasedProductQuickFilter.Names
             .Select(name =>
             {
                 var quickFilter = AbstractTypeFactory<PurchasedProductQuickFilter>.TryCreateInstance();
