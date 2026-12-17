@@ -2,6 +2,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.PaymentModule.Model.Requests;
 using VirtoCommerce.Platform.Core.Common;
@@ -14,12 +15,15 @@ namespace VirtoCommerce.XOrder.Data.Commands
 {
     public class InitializePaymentCommandHandler : PaymentCommandHandlerBase, IRequestHandler<InitializePaymentCommand, InitializePaymentResult>
     {
+        private readonly ICustomerOrderService _customerOrderService;
+
         public InitializePaymentCommandHandler(
             ICustomerOrderService customerOrderService,
             IPaymentService paymentService,
             IStoreService storeService)
             : base(customerOrderService, paymentService, storeService)
         {
+            _customerOrderService = customerOrderService;
         }
 
         public async Task<InitializePaymentResult> Handle(InitializePaymentCommand request, CancellationToken cancellationToken)
@@ -48,7 +52,14 @@ namespace VirtoCommerce.XOrder.Data.Commands
                 Parameters = parameters,
             };
 
+            var storedOuterId = paymentInfo.Payment.OuterId;
+
             var processPaymentResult = await paymentInfo.Payment.PaymentMethod.ProcessPaymentAsync(processPaymentRequest, cancellationToken);
+
+            if (processPaymentResult.IsSuccess && !string.IsNullOrEmpty(processPaymentResult.OuterId) && processPaymentResult.OuterId != storedOuterId)
+            {
+                await SavePaymentOuterIdAsync(paymentInfo.CustomerOrder.Id, paymentInfo.Payment.Id, processPaymentResult.OuterId);
+            }
 
             var result = new InitializePaymentResult
             {
@@ -66,6 +77,22 @@ namespace VirtoCommerce.XOrder.Data.Commands
             };
 
             return result;
+        }
+
+        /// <summary>
+        /// Stores the payment's external id that the payment method returned when it initialized the payment,
+        /// so that later payment steps can be matched to it. Other changes of the payment are not saved here.
+        /// </summary>
+        protected virtual async Task SavePaymentOuterIdAsync(string orderId, string paymentId, string outerId)
+        {
+            var order = await _customerOrderService.GetByIdAsync(orderId, CustomerOrderResponseGroup.Full.ToString());
+            var payment = order?.InPayments?.FirstOrDefault(x => x.Id == paymentId);
+
+            if (payment != null)
+            {
+                payment.OuterId = outerId;
+                await _customerOrderService.SaveChangesAsync([order]);
+            }
         }
     }
 }
