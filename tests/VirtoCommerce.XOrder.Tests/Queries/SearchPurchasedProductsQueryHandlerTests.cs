@@ -135,7 +135,23 @@ public class SearchPurchasedProductsQueryHandlerTests
         response.Results.Should().BeEmpty();
         response.QuickFilters.Single(x => x.Name == PurchasedProductQuickFilter.All).Count.Should().Be(1);
         response.QuickFilters.Single(x => x.Name == PurchasedProductQuickFilter.LowStock).Count.Should().Be(0);
-        response.TermFacets.Single().Terms.Select(x => (x.Term, x.Count)).Should().Equal(("New", 1L));
+        response.TermFacets.Single().Terms.Select(x => (x.Term, x.Count, x.IsSelected)).Should().Equal(
+            ("New", 1L, false),
+            ("Completed", 0L, true));
+    }
+
+    [Fact]
+    public async Task Handle_OrderStatusFacet_NamesStatusesByTheDictionaryKey()
+    {
+        AddLine("o1", "1", daysAgo: 30, "p1", quantity: 1, price: 10m, status: "new");
+        AddLine("o2", "2", daysAgo: 20, "p2", quantity: 1, price: 10m, status: "NEW");
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { OrderStatuses = ["processing"] });
+
+        response.Results.Should().BeEmpty();
+        response.TermFacets.Single().Terms.Select(x => (x.Term, x.Label, x.Count, x.IsSelected)).Should().Equal(
+            ("New", "Nouveau", 2L, false),
+            ("Processing", "En cours", 0L, true));
     }
 
     [Fact]

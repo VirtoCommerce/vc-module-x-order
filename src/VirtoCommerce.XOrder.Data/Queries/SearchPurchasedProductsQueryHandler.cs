@@ -161,45 +161,52 @@ public class SearchPurchasedProductsQueryHandler :
     }
 
     /// <summary>
-    /// The statuses the products were bought in, in the order the store lists them, with their names in the request's language.
+    /// The statuses the products were bought in, and the selected ones even when no product is left with them,
+    /// in the order of the platform's order status dictionary (<c>Order.Status</c>), with their names in the request's language.
     /// </summary>
     protected virtual async Task<TermFacetResult> GetOrderStatusFacetAsync(IList<ExpPurchasedProduct> products, SearchPurchasedProductsQuery request)
     {
+        var dictionary = (await _localizableSettingService.GetValuesAsync(OrderSettings.OrderStatus.Name, request.CultureName) ?? [])
+            .Where(x => !string.IsNullOrEmpty(x.Key))
+            .DistinctBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // A status is named by its dictionary key, whatever case the orders store it in.
+        string ToTerm(string status) => dictionary.FirstOrDefault(x => x.Key.EqualsIgnoreCase(status))?.Key ?? status;
+
         var counts = products
             .SelectMany(product => product.Lines
                 .Select(line => line.Status)
                 .Where(status => !string.IsNullOrEmpty(status))
+                .Select(ToTerm)
                 .Distinct(StringComparer.OrdinalIgnoreCase))
-            .GroupBy(status => status, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(term => term, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
 
-        var storeStatuses = await _localizableSettingService.GetValuesAsync(OrderSettings.OrderStatus.Name, request.CultureName) ?? [];
-        var labels = storeStatuses
-            .Where(x => !string.IsNullOrEmpty(x.Key))
-            .DistinctBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
-        var storeOrder = storeStatuses.Select(x => x.Key).ToList();
+        var selected = (request.OrderStatuses ?? [])
+            .Where(status => !string.IsNullOrEmpty(status))
+            .Select(ToTerm)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-        // A status the store no longer lists still has orders: it goes after the listed ones.
-        var statuses = counts.Keys
-            .OrderBy(status => storeOrder.FindIndex(x => x.EqualsIgnoreCase(status)) is var index and >= 0 ? index : int.MaxValue)
-            .ThenBy(status => status, StringComparer.OrdinalIgnoreCase);
+        // A status no longer in the dictionary still has orders: it goes after the listed ones.
+        var terms = counts.Keys
+            .Union(selected, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(term => dictionary.FindIndex(x => x.Key.EqualsIgnoreCase(term)) is var index and >= 0 ? index : int.MaxValue)
+            .ThenBy(term => term, StringComparer.OrdinalIgnoreCase);
 
-        var facet = new TermFacetResult
+        return new TermFacetResult
         {
             Name = OrderStatusFacetName,
-            Terms = statuses
-                .Select(status => new FacetTerm
+            Terms = terms
+                .Select(term => new FacetTerm
                 {
-                    Term = status,
-                    Label = labels.TryGetValue(status, out var label) && !string.IsNullOrEmpty(label) ? label : status,
-                    Count = counts[status],
-                    IsSelected = request.OrderStatuses?.Contains(status, StringComparer.OrdinalIgnoreCase) == true,
+                    Term = term,
+                    Label = dictionary.FirstOrDefault(x => x.Key.EqualsIgnoreCase(term))?.Value is { Length: > 0 } label ? label : term,
+                    Count = counts.GetValueOrDefault(term),
+                    IsSelected = selected.Contains(term),
                 })
                 .ToList(),
         };
-
-        return facet;
     }
 
     protected virtual IList<ExpPurchasedProduct> GroupByProduct(IEnumerable<PurchasedProductLine> lines)
