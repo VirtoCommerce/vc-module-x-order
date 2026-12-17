@@ -5,9 +5,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using GraphQL;
 using MediatR;
+using Microsoft.Extensions.Caching.Memory;
 using VirtoCommerce.CoreModule.Core.Currency;
+using VirtoCommerce.MarketingModule.Core.Model.Promotions;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
+using VirtoCommerce.Platform.Caching;
+using VirtoCommerce.Platform.Core.Caching;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Settings;
 using VirtoCommerce.StoreModule.Core.Services;
@@ -19,6 +23,8 @@ using VirtoCommerce.XCatalog.Core.Queries;
 using VirtoCommerce.XOrder.Core.Models;
 using VirtoCommerce.XOrder.Core.Queries;
 using static VirtoCommerce.XCatalog.Core.ModuleConstants;
+using Price = VirtoCommerce.PricingModule.Core.Model.Price;
+using PricelistAssignment = VirtoCommerce.PricingModule.Core.Model.PricelistAssignment;
 using XOrderSettings = VirtoCommerce.XOrder.Core.ModuleConstants.Settings.General;
 
 namespace VirtoCommerce.XOrder.Data.Queries;
@@ -34,6 +40,7 @@ public class SearchPurchasedProductsQueryHandler :
     public const string SortByPrice = "price";
 
     private const int DefaultProductBatchSize = 100;
+    private const int DefaultProductCacheExpirationMinutes = 1;
     private const double DefaultReorderDueRatio = 0.85;
     private const decimal DefaultPriceChangeThreshold = 0.005m;
 
@@ -43,17 +50,20 @@ public class SearchPurchasedProductsQueryHandler :
     private readonly IMediator _mediator;
     private readonly IStoreService _storeService;
     private readonly TimeProvider _timeProvider;
+    private readonly IPlatformMemoryCache _platformMemoryCache;
 
     public SearchPurchasedProductsQueryHandler(
         IPurchasedProductLineService purchasedProductLineService,
         IMediator mediator,
         IStoreService storeService,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        IPlatformMemoryCache platformMemoryCache)
     {
         _purchasedProductLineService = purchasedProductLineService;
         _mediator = mediator;
         _storeService = storeService;
         _timeProvider = timeProvider;
+        _platformMemoryCache = platformMemoryCache;
     }
 
     /// <summary>
@@ -62,6 +72,11 @@ public class SearchPurchasedProductsQueryHandler :
     protected virtual IList<string> ProductIncludeFields => _productIncludeFields;
 
     protected virtual int ProductBatchSize => DefaultProductBatchSize;
+
+    /// <summary>
+    /// How long the catalog products of a buyer's purchases are reused. A stock change expires nothing, so this bounds how old the stock can be.
+    /// </summary>
+    protected virtual TimeSpan ProductCacheExpiration => TimeSpan.FromMinutes(DefaultProductCacheExpirationMinutes);
 
     /// <summary>
     /// Share of the usual interval between orders after which a product counts as due for reorder.
@@ -207,8 +222,46 @@ public class SearchPurchasedProductsQueryHandler :
         }
 
         var productsById = products.ToDictionary(x => x.ProductId, StringComparer.OrdinalIgnoreCase);
+        var productIds = productsById.Keys.Order(StringComparer.OrdinalIgnoreCase).ToList();
 
-        foreach (var batch in productsById.Keys.Chunk(ProductBatchSize))
+        foreach (var expProduct in await GetCurrentProductsAsync(request, productIds, cancellationToken))
+        {
+            if (productsById.TryGetValue(expProduct.Id, out var product))
+            {
+                product.Product = expProduct;
+            }
+        }
+    }
+
+    protected virtual async Task<IList<ExpProduct>> GetCurrentProductsAsync(SearchPurchasedProductsQuery request, IList<string> productIds, CancellationToken cancellationToken)
+    {
+        // Prices, promotions and the wishlist and purchase flags depend on the buyer, so the user is part of the key.
+        var cacheKey = CacheKey.With(GetType(), nameof(GetCurrentProductsAsync),
+            request.StoreId,
+            request.UserId,
+            request.OrganizationId,
+            request.CurrencyCode,
+            request.CultureName,
+            string.Join(',', ProductIncludeFields),
+            string.Join(',', productIds));
+
+        return await _platformMemoryCache.GetOrCreateExclusiveAsync(cacheKey, async options =>
+        {
+            options.AddExpirationToken(GenericCachingRegion<Price>.CreateChangeToken());
+            options.AddExpirationToken(GenericCachingRegion<PricelistAssignment>.CreateChangeToken());
+            options.AddExpirationToken(GenericSearchCachingRegion<Promotion>.CreateChangeToken());
+            options.AbsoluteExpirationRelativeToNow = ShorterOf(options.AbsoluteExpirationRelativeToNow, ProductCacheExpiration);
+            options.SlidingExpiration = null;
+
+            return await LoadCurrentProductsNoCacheAsync(request, productIds, cancellationToken);
+        });
+    }
+
+    protected virtual async Task<IList<ExpProduct>> LoadCurrentProductsNoCacheAsync(SearchPurchasedProductsQuery request, IList<string> productIds, CancellationToken cancellationToken)
+    {
+        var result = new List<ExpProduct>();
+
+        foreach (var batch in productIds.Chunk(ProductBatchSize))
         {
             var query = AbstractTypeFactory<LoadProductsQuery>.TryCreateInstance();
             query.ObjectIds = batch;
@@ -221,15 +274,11 @@ public class SearchPurchasedProductsQueryHandler :
 
             var response = await _mediator.Send(query, cancellationToken);
 
-            foreach (var expProduct in response.Products ?? [])
-            {
-                // Loading by id, unlike a catalog search, also returns inactive products, which are no longer sold.
-                if (expProduct.IndexedProduct?.IsActive == true && productsById.TryGetValue(expProduct.Id, out var product))
-                {
-                    product.Product = expProduct;
-                }
-            }
+            // Loading by id, unlike a catalog search, also returns inactive products, which are no longer sold.
+            result.AddRange((response.Products ?? []).Where(x => x.IndexedProduct?.IsActive == true));
         }
+
+        return result;
     }
 
     protected virtual async Task<int> GetLowStockThresholdAsync(string storeId)
@@ -416,5 +465,11 @@ public class SearchPurchasedProductsQueryHandler :
         }
 
         return descending ? ordered.ThenByDescending(keySelector, comparer) : ordered.ThenBy(keySelector, comparer);
+    }
+
+    // The platform default may be shorter, e.g. when caching is disabled platform-wide.
+    private static TimeSpan ShorterOf(TimeSpan? configured, TimeSpan expiration)
+    {
+        return configured.HasValue && configured.Value < expiration ? configured.Value : expiration;
     }
 }
