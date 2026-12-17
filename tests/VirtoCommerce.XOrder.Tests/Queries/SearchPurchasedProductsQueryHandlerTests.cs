@@ -12,6 +12,7 @@ using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CoreModule.Core.Common;
 using VirtoCommerce.CoreModule.Core.Currency;
 using VirtoCommerce.InventoryModule.Core.Model;
+using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.Platform.Core.Settings;
 using VirtoCommerce.StoreModule.Core.Model;
 using VirtoCommerce.StoreModule.Core.Services;
@@ -37,6 +38,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     private readonly Mock<IPurchasedProductLineService> _lineServiceMock = new();
     private readonly Mock<IMediator> _mediatorMock = new();
     private readonly Mock<IStoreService> _storeServiceMock = new();
+    private readonly Mock<ILocalizableSettingService> _localizableSettingServiceMock = new();
 
     private readonly List<PurchasedProductLine> _lines = [];
     private readonly List<ExpProduct> _catalogProducts = [];
@@ -55,6 +57,85 @@ public class SearchPurchasedProductsQueryHandlerTests
                 new LoadProductResponse(_catalogProducts.Where(x => query.ObjectIds.Contains(x.Id)).ToList()));
 
         SetLowStockThreshold(50);
+        SetStoreOrderStatuses(("New", "Nouveau"), ("Processing", "En cours"), ("Completed", "Terminé"), ("Cancelled", "Annulé"));
+    }
+
+    [Fact]
+    public async Task Handle_OrderStatuses_ListsProductsBoughtInAnyOfThem()
+    {
+        AddLine("o1", "1", daysAgo: 30, "p1", quantity: 1, price: 10m, status: "New");
+        AddLine("o2", "2", daysAgo: 20, "p2", quantity: 1, price: 10m, status: "Processing");
+        AddLine("o3", "3", daysAgo: 10, "p3", quantity: 1, price: 10m);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { OrderStatuses = ["new", "Processing"] });
+
+        response.Results.Select(x => x.ProductId).Should().BeEquivalentTo("p1", "p2");
+        response.TotalCount.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Handle_OrderStatuses_MatchesAProductByItsCancelledOrderToo()
+    {
+        AddLine("o1", "1", daysAgo: 30, "p1", quantity: 1, price: 10m);
+        AddLine("o2", "2", daysAgo: 10, "p1", quantity: 1, price: 10m, isCancelled: true);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { OrderStatuses = ["Cancelled"] });
+
+        response.Results.Should().ContainSingle().Which.ProductId.Should().Be("p1");
+    }
+
+    [Fact]
+    public async Task Handle_OrderStatusFacet_CountsProductsPerStatus_InTheStoreOrder_WithLocalizedNames()
+    {
+        AddLine("o1", "1", daysAgo: 30, "p1", quantity: 1, price: 10m, status: "Completed");
+        AddLine("o2", "2", daysAgo: 20, "p1", quantity: 1, price: 10m, status: "Completed");
+        AddLine("o3", "3", daysAgo: 10, "p2", quantity: 1, price: 10m, status: "New");
+        AddLine("o3", "3", daysAgo: 10, "p1", quantity: 1, price: 10m, status: "New");
+        AddLine("o4", "4", daysAgo: 5, "p3", quantity: 1, price: 10m, status: "Legacy");
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { CultureName = "fr-FR" });
+
+        var facet = response.TermFacets.Should().ContainSingle().Subject;
+        facet.Name.Should().Be(SearchPurchasedProductsQueryHandler.OrderStatusFacetName);
+        facet.Terms.Select(x => (x.Term, x.Label, x.Count)).Should().Equal(
+            ("New", "Nouveau", 2L),
+            ("Completed", "Terminé", 1L),
+            ("Legacy", "Legacy", 1L));
+        _localizableSettingServiceMock.Verify(x => x.GetValuesAsync("Order.Status", "fr-FR"));
+    }
+
+    [Fact]
+    public async Task Handle_OrderStatusFacet_LeavesOutItsOwnSelection_AndMarksIt()
+    {
+        AddLine("o1", "1", daysAgo: 30, "p1", quantity: 1, price: 10m, status: "New");
+        AddLine("o2", "2", daysAgo: 20, "p2", quantity: 1, price: 10m);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { OrderStatuses = ["New"] });
+
+        response.Results.Should().ContainSingle();
+        response.TermFacets.Single().Terms.Select(x => (x.Term, x.Count, x.IsSelected)).Should().Equal(
+            ("New", 1L, true),
+            ("Completed", 1L, false));
+    }
+
+    [Fact]
+    public async Task Handle_FiltersCount_WithTheOtherFiltersSelection()
+    {
+        AddLine("o1", "1", daysAgo: 30, "p1", quantity: 1, price: 10m, status: "New");
+        AddLine("o2", "2", daysAgo: 20, "p2", quantity: 1, price: 10m);
+        AddCatalogProduct("p1", price: 10m, inStock: 1);
+        AddCatalogProduct("p2", price: 10m);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery
+        {
+            OrderStatuses = ["Completed"],
+            QuickFilter = PurchasedProductQuickFilter.LowStock,
+        });
+
+        response.Results.Should().BeEmpty();
+        response.QuickFilters.Single(x => x.Name == PurchasedProductQuickFilter.All).Count.Should().Be(1);
+        response.QuickFilters.Single(x => x.Name == PurchasedProductQuickFilter.LowStock).Count.Should().Be(0);
+        response.TermFacets.Single().Terms.Select(x => (x.Term, x.Count)).Should().Equal(("New", 1L));
     }
 
     [Fact]
@@ -378,7 +459,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_EmptyStoreId_ReturnsValidationError()
     {
-        var handler = new SearchPurchasedProductsQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object);
+        var handler = new SearchPurchasedProductsQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object, _localizableSettingServiceMock.Object);
 
         var act = () => handler.Handle(new SearchCustomerPurchasedProductsQuery { StoreId = string.Empty, UserId = UserId }, CancellationToken.None);
 
@@ -392,7 +473,7 @@ public class SearchPurchasedProductsQueryHandlerTests
         query.CurrencyCode = Usd.Code;
         query.Take = query.Take == 0 ? 20 : query.Take;
 
-        var handler = new SearchPurchasedProductsQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object);
+        var handler = new SearchPurchasedProductsQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object, _localizableSettingServiceMock.Object);
 
         return query switch
         {
@@ -400,6 +481,13 @@ public class SearchPurchasedProductsQueryHandlerTests
             SearchOrganizationPurchasedProductsQuery organizationQuery => await handler.Handle(organizationQuery, CancellationToken.None),
             _ => throw new ArgumentOutOfRangeException(nameof(query)),
         };
+    }
+
+    private void SetStoreOrderStatuses(params (string Status, string Label)[] statuses)
+    {
+        _localizableSettingServiceMock
+            .Setup(x => x.GetValuesAsync("Order.Status", It.IsAny<string>()))
+            .ReturnsAsync(statuses.Select(x => new KeyValue { Key = x.Status, Value = x.Label }).ToList());
     }
 
     private void SetLowStockThreshold(int threshold)
@@ -416,14 +504,14 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     private void AddLine(string orderId, string orderNumber, int daysAgo, string productId, int quantity, decimal price,
-        bool isCancelled = false, string currency = "USD", string name = null, string sku = null, int hour = 1)
+        bool isCancelled = false, string currency = "USD", string name = null, string sku = null, int hour = 1, string status = null)
     {
         _lines.Add(new PurchasedProductLine
         {
             OrderId = orderId,
             OrderNumber = orderNumber,
             OrderDate = DateTime.UtcNow.Date.AddDays(-daysAgo).AddHours(hour),
-            Status = isCancelled ? "Cancelled" : "Completed",
+            Status = status ?? (isCancelled ? "Cancelled" : "Completed"),
             IsCancelled = isCancelled,
             ProductId = productId,
             Name = name ?? productId,

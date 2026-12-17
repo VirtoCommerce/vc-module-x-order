@@ -15,6 +15,7 @@ public class SearchPurchasedProductsQuery : SearchQuery<SearchPurchasedProductsR
     public string CultureName { get; set; }
     public string QuickFilter { get; set; }
     public IList<string> ProductIds { get; set; } = [];
+    public IList<string> OrderStatuses { get; set; } = [];
 
     public override IEnumerable<QueryArgument> GetArguments()
     {
@@ -24,6 +25,7 @@ public class SearchPurchasedProductsQuery : SearchQuery<SearchPurchasedProductsR
         yield return Argument<StringGraphType>(nameof(Keyword), "Words to find in the product name, SKU or brand");
         yield return Argument<StringGraphType>(nameof(Sort), "The sort expression: lastOrderedDate, quantity, ordersCount, name or price, with :asc or :desc (\"lastOrderedDate:desc\")");
         yield return Argument<StringGraphType>(nameof(QuickFilter), "Quick filter: all, reorderDue, priceChanged or lowStock");
+        yield return Argument<ListGraphType<NonNullGraphType<StringGraphType>>>(nameof(OrderStatuses), "Only products bought in orders with any of these statuses (\"New\", \"Completed\")");
         yield return Argument<ListGraphType<NonNullGraphType<StringGraphType>>>(nameof(ProductIds), "Only these products, for example to read the history of one");
     }
 
@@ -36,6 +38,7 @@ public class SearchPurchasedProductsQuery : SearchQuery<SearchPurchasedProductsR
         CultureName = context.GetArgument<string>(nameof(CultureName));
         QuickFilter = context.GetArgument<string>(nameof(QuickFilter));
         ProductIds = context.GetArgument<List<string>>(nameof(ProductIds)) ?? [];
+        OrderStatuses = context.GetArgument<List<string>>(nameof(OrderStatuses)) ?? [];
         UserId = context.GetCurrentUserId();
         OrganizationId = context.GetCurrentOrganizationId();
     }

@@ -46,6 +46,7 @@ public abstract class BaseSearchPurchasedProductsQueryBuilder<TQuery> : QueryBui
             return new PurchasedProductConnection<ExpPurchasedProduct>(response.Results, query.Skip, query.Take, response.TotalCount)
             {
                 QuickFilters = response.QuickFilters,
+                TermFacets = response.TermFacets,
             };
         });
 

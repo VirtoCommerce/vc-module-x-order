@@ -2,7 +2,9 @@ using System.Collections.Generic;
 using GraphQL.Types;
 using GraphQL.Types.Relay;
 using VirtoCommerce.Xapi.Core.Infrastructure;
+using VirtoCommerce.Xapi.Core.Models.Facets;
 using VirtoCommerce.XOrder.Core.Models;
+using CoreFacets = VirtoCommerce.Xapi.Core.Schemas.Facets;
 
 namespace VirtoCommerce.XOrder.Core.Schemas;
 
@@ -14,6 +16,10 @@ public class PurchasedProductConnectionType<TNodeType> : ConnectionType<TNodeTyp
         Field<NonNullGraphType<ListGraphType<NonNullGraphType<PurchasedProductQuickFilterType>>>>("quickFilters")
             .Description("Quick filters with the number of products each returns")
             .Resolve(context => ((PurchasedProductConnection<ExpPurchasedProduct>)context.Source).QuickFilters);
+
+        Field<NonNullGraphType<ListGraphType<NonNullGraphType<CoreFacets.TermFacetResultType>>>>("term_facets")
+            .Description("Term facets: the order status facet")
+            .Resolve(context => ((PurchasedProductConnection<ExpPurchasedProduct>)context.Source).TermFacets);
     }
 }
 
@@ -25,4 +31,6 @@ public class PurchasedProductConnection<TNode> : PagedConnection<TNode>
     }
 
     public IList<PurchasedProductQuickFilter> QuickFilters { get; set; } = [];
+
+    public IList<TermFacetResult> TermFacets { get; set; } = [];
 }

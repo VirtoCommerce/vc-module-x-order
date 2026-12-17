@@ -12,12 +12,14 @@ using VirtoCommerce.StoreModule.Core.Services;
 using VirtoCommerce.Xapi.Core.Helpers;
 using VirtoCommerce.Xapi.Core.Infrastructure;
 using VirtoCommerce.Xapi.Core.Models;
+using VirtoCommerce.Xapi.Core.Models.Facets;
 using VirtoCommerce.XCatalog.Core.Models;
 using VirtoCommerce.XCatalog.Core.Queries;
 using VirtoCommerce.XOrder.Core.Models;
 using VirtoCommerce.XOrder.Core.Queries;
 using VirtoCommerce.XOrder.Core.Services;
 using static VirtoCommerce.XCatalog.Core.ModuleConstants;
+using OrderSettings = VirtoCommerce.OrdersModule.Core.ModuleConstants.Settings.General;
 using XOrderSettings = VirtoCommerce.XOrder.Core.ModuleConstants.Settings.General;
 
 namespace VirtoCommerce.XOrder.Data.Queries;
@@ -36,20 +38,28 @@ public class SearchPurchasedProductsQueryHandler :
     private const double DefaultReorderDueRatio = 0.85;
     private const decimal DefaultPriceChangeThreshold = 0.005m;
 
+    /// <summary>
+    /// The order status facet's name, the same as the order search's status facet.
+    /// </summary>
+    public const string OrderStatusFacetName = "status";
+
     private static readonly string[] _productIncludeFields = ["price", "availabilityData", "properties"];
 
     private readonly IPurchasedProductLineService _purchasedProductLineService;
     private readonly IMediator _mediator;
     private readonly IStoreService _storeService;
+    private readonly ILocalizableSettingService _localizableSettingService;
 
     public SearchPurchasedProductsQueryHandler(
         IPurchasedProductLineService purchasedProductLineService,
         IMediator mediator,
-        IStoreService storeService)
+        IStoreService storeService,
+        ILocalizableSettingService localizableSettingService)
     {
         _purchasedProductLineService = purchasedProductLineService;
         _mediator = mediator;
         _storeService = storeService;
+        _localizableSettingService = localizableSettingService;
     }
 
     /// <summary>
@@ -122,15 +132,74 @@ public class SearchPurchasedProductsQueryHandler :
         }
 
         var found = products.Where(x => MatchesKeyword(x, request.Keyword)).ToList();
-        var filtered = found.Where(x => MatchesQuickFilter(x, request.QuickFilter)).ToList();
+        // Each filter's counts leave out its own selection, so every option keeps showing what picking it would return.
+        var foundInStatuses = found.Where(x => MatchesOrderStatuses(x, request.OrderStatuses)).ToList();
+        var foundInQuickFilter = found.Where(x => MatchesQuickFilter(x, request.QuickFilter)).ToList();
+        var filtered = foundInStatuses.Where(x => MatchesQuickFilter(x, request.QuickFilter)).ToList();
         var sorted = Sort(filtered, request.Sort).ToList();
 
         return new SearchPurchasedProductsResponse
         {
             TotalCount = sorted.Count,
             Results = sorted.Skip(request.Skip).Take(request.Take).ToList(),
-            QuickFilters = GetQuickFilters(found),
+            QuickFilters = GetQuickFilters(foundInStatuses),
+            TermFacets = [await GetOrderStatusFacetAsync(foundInQuickFilter, request)],
         };
+    }
+
+    /// <summary>
+    /// A product matches the statuses when any of its orders, a cancelled one included, has one of them.
+    /// </summary>
+    protected virtual bool MatchesOrderStatuses(ExpPurchasedProduct product, IList<string> orderStatuses)
+    {
+        if (orderStatuses.IsNullOrEmpty())
+        {
+            return true;
+        }
+
+        return product.Lines.Any(line => orderStatuses.Contains(line.Status, StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// The statuses the products were bought in, in the order the store lists them, with their names in the request's language.
+    /// </summary>
+    protected virtual async Task<TermFacetResult> GetOrderStatusFacetAsync(IList<ExpPurchasedProduct> products, SearchPurchasedProductsQuery request)
+    {
+        var counts = products
+            .SelectMany(product => product.Lines
+                .Select(line => line.Status)
+                .Where(status => !string.IsNullOrEmpty(status))
+                .Distinct(StringComparer.OrdinalIgnoreCase))
+            .GroupBy(status => status, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
+
+        var storeStatuses = await _localizableSettingService.GetValuesAsync(OrderSettings.OrderStatus.Name, request.CultureName) ?? [];
+        var labels = storeStatuses
+            .Where(x => !string.IsNullOrEmpty(x.Key))
+            .DistinctBy(x => x.Key, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase);
+        var storeOrder = storeStatuses.Select(x => x.Key).ToList();
+
+        // A status the store no longer lists still has orders: it goes after the listed ones.
+        var statuses = counts.Keys
+            .OrderBy(status => storeOrder.FindIndex(x => x.EqualsIgnoreCase(status)) is var index and >= 0 ? index : int.MaxValue)
+            .ThenBy(status => status, StringComparer.OrdinalIgnoreCase);
+
+        var facet = new TermFacetResult
+        {
+            Name = OrderStatusFacetName,
+            Terms = statuses
+                .Select(status => new FacetTerm
+                {
+                    Term = status,
+                    Label = labels.TryGetValue(status, out var label) && !string.IsNullOrEmpty(label) ? label : status,
+                    Count = counts[status],
+                    IsSelected = request.OrderStatuses?.Contains(status, StringComparer.OrdinalIgnoreCase) == true,
+                })
+                .ToList(),
+        };
+
+        return facet;
     }
 
     protected virtual IList<ExpPurchasedProduct> GroupByProduct(IEnumerable<PurchasedProductLine> lines)
