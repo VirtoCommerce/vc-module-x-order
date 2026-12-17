@@ -10,6 +10,8 @@
   <ItemGroup>
     <PackageReference Include="VirtoCommerce.OrdersModule.Core" Version="3.1021.0" />
     <PackageReference Include="VirtoCommerce.PaymentModule.Core" Version="3.1010.0" />
+    <!-- Transitive override: Microsoft.IdentityModel.Tokens still references Microsoft.Bcl.Cryptography 10.0.2 -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="VirtoCommerce.Xapi.Core" Version="3.1031.0" />
     <PackageReference Include="VirtoCommerce.XCart.Core" Version="3.1048.0" />
     <PackageReference Include="VirtoCommerce.XCatalog.Core" Version="3.1025.0" />
