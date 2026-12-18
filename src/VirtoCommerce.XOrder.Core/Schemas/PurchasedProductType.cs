@@ -1,3 +1,4 @@
+using System;
 using GraphQL.Types;
 using VirtoCommerce.Xapi.Core.Extensions;
 using VirtoCommerce.Xapi.Core.Schemas;
@@ -45,7 +46,9 @@ public class PurchasedProductType : ExtendableGraphType<ExpPurchasedProduct>
 
         Field(x => x.AvailableQuantity, nullable: true).Description("Units available now; null when the product is no longer sold (deleted or inactive) or its stock is not tracked");
 
-        Field(x => x.ReorderIntervalDays, nullable: true).Description("Average days between orders of the product");
+        Field<IntGraphType>("reorderIntervalDays")
+            .Description("Average days between orders of the product")
+            .Resolve(context => context.Source.ReorderIntervalDays is { } days ? Math.Max(1, (int)Math.Round(days, MidpointRounding.AwayFromZero)) : null);
         Field(x => x.IsReorderDue, nullable: false).Description("The usual time between orders of the product has (almost) passed since the last one");
         Field(x => x.IsPriceChanged, nullable: false).Description("The current price for the quantity of the last order line differs from the price paid for it");
         Field(x => x.IsLowStock, nullable: false).Description("Stock is at or below the store's low stock threshold");

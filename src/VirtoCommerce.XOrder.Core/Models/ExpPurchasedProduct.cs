@@ -33,7 +33,7 @@ public class ExpPurchasedProduct
     /// <summary>
     /// Average number of days between the orders of this product; null until it was ordered at least twice on different days.
     /// </summary>
-    public int? ReorderIntervalDays { get; set; }
+    public double? ReorderIntervalDays { get; set; }
 
     public bool IsReorderDue { get; set; }
     public bool IsPriceChanged { get; set; }
