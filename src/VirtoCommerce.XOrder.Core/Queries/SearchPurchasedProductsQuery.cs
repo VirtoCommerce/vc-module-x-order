@@ -3,10 +3,11 @@ using GraphQL;
 using GraphQL.Types;
 using VirtoCommerce.Xapi.Core.BaseQueries;
 using VirtoCommerce.Xapi.Core.Extensions;
+using VirtoCommerce.Xapi.Core.Index;
 
 namespace VirtoCommerce.XOrder.Core.Queries;
 
-public class SearchPurchasedProductsQuery : SearchQuery<SearchPurchasedProductsResponse>
+public class SearchPurchasedProductsQuery : SearchQuery<SearchPurchasedProductsResponse>, IHasIncludeFields
 {
     public string StoreId { get; set; }
     public string UserId { get; set; }
@@ -15,6 +16,7 @@ public class SearchPurchasedProductsQuery : SearchQuery<SearchPurchasedProductsR
     public string CultureName { get; set; }
     public string QuickFilter { get; set; }
     public IList<string> ProductIds { get; set; } = [];
+    public IList<string> IncludeFields { get; set; } = [];
 
     public override IEnumerable<QueryArgument> GetArguments()
     {

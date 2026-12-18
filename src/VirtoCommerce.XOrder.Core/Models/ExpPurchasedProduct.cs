@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.Xapi.Core.Models;
-using VirtoCommerce.XCatalog.Core.Models;
 
 namespace VirtoCommerce.XOrder.Core.Models;
 
@@ -41,11 +40,6 @@ public class ExpPurchasedProduct
     public bool IsLowStock { get; set; }
 
     /// <summary>
-    /// The product as the catalog serves it now (current price and stock); null when it is no longer sold (deleted or inactive).
-    /// </summary>
-    public ExpProduct Product { get; set; }
-
-    /// <summary>
     /// The price the buyer would pay now; null when the product is no longer sold (deleted or inactive) or has no price.
     /// </summary>
     public ProductPrice CurrentPrice { get; set; }
@@ -56,7 +50,7 @@ public class ExpPurchasedProduct
     public long? AvailableQuantity { get; set; }
 
     /// <summary>
-    /// Every order line with this product, cancelled ones included, newest first.
+    /// Every order line with this product, cancelled ones included, newest first. Loaded only when the query asks for the orders.
     /// </summary>
     public IList<PurchasedProductLine> Lines { get; set; } = [];
 }

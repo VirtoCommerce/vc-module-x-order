@@ -35,26 +35,27 @@ public class SearchPurchasedProductsQueryHandler :
     IQueryHandler<SearchOrganizationPurchasedProductsQuery, SearchPurchasedProductsResponse>
 {
     private const int DefaultProductBatchSize = 100;
-    private const int DefaultProductCacheExpirationMinutes = 1;
+    private const int DefaultCatalogCacheExpirationMinutes = 1;
     private const double DefaultReorderDueRatio = 0.85;
     private const decimal DefaultPriceChangeThreshold = 0.005m;
 
     private static readonly string[] _requiredProductIncludeFields = ["price", "availabilityData.isActive"];
+    private static readonly string[] _ordersFieldPaths = ["items.orders", "edges.node.orders"];
 
-    private readonly IPurchasedProductLineService _purchasedProductLineService;
+    private readonly IPurchasedProductHistoryService _purchasedProductHistoryService;
     private readonly IMediator _mediator;
     private readonly IStoreService _storeService;
     private readonly TimeProvider _timeProvider;
     private readonly IPlatformMemoryCache _platformMemoryCache;
 
     public SearchPurchasedProductsQueryHandler(
-        IPurchasedProductLineService purchasedProductLineService,
+        IPurchasedProductHistoryService purchasedProductHistoryService,
         IMediator mediator,
         IStoreService storeService,
         TimeProvider timeProvider,
         IPlatformMemoryCache platformMemoryCache)
     {
-        _purchasedProductLineService = purchasedProductLineService;
+        _purchasedProductHistoryService = purchasedProductHistoryService;
         _mediator = mediator;
         _storeService = storeService;
         _timeProvider = timeProvider;
@@ -69,9 +70,9 @@ public class SearchPurchasedProductsQueryHandler :
     protected virtual int ProductBatchSize => DefaultProductBatchSize;
 
     /// <summary>
-    /// How long the catalog products of a buyer's purchases are reused. Only price, price list assignment and promotion changes expire them sooner, so this bounds how old the stock and the product data can be.
+    /// How long the catalog data of a buyer's purchases is reused. Only price, price list assignment and promotion changes expire it sooner, so this bounds how old the stock and the brand can be.
     /// </summary>
-    protected virtual TimeSpan ProductCacheExpiration => TimeSpan.FromMinutes(DefaultProductCacheExpirationMinutes);
+    protected virtual TimeSpan CatalogCacheExpiration => TimeSpan.FromMinutes(DefaultCatalogCacheExpirationMinutes);
 
     /// <summary>
     /// Share of the usual interval between orders after which a product counts as due for reorder.
@@ -85,7 +86,7 @@ public class SearchPurchasedProductsQueryHandler :
 
     public virtual Task<SearchPurchasedProductsResponse> Handle(SearchCustomerPurchasedProductsQuery request, CancellationToken cancellationToken)
     {
-        var criteria = AbstractTypeFactory<PurchasedProductLinesRequest>.TryCreateInstance();
+        var criteria = AbstractTypeFactory<PurchasedProductHistoryRequest>.TryCreateInstance();
         criteria.StoreId = request.StoreId;
         // The authorization handler sets CustomerId, except for an Administrator, who is not checked: their own orders then.
         criteria.CustomerId = request.CustomerId ?? request.UserId;
@@ -96,14 +97,14 @@ public class SearchPurchasedProductsQueryHandler :
 
     public virtual Task<SearchPurchasedProductsResponse> Handle(SearchOrganizationPurchasedProductsQuery request, CancellationToken cancellationToken)
     {
-        var criteria = AbstractTypeFactory<PurchasedProductLinesRequest>.TryCreateInstance();
+        var criteria = AbstractTypeFactory<PurchasedProductHistoryRequest>.TryCreateInstance();
         criteria.StoreId = request.StoreId;
         criteria.OrganizationId = request.OrganizationId;
 
         return SearchAsync(request, criteria, cancellationToken);
     }
 
-    protected virtual async Task<SearchPurchasedProductsResponse> SearchAsync(SearchPurchasedProductsQuery request, PurchasedProductLinesRequest criteria, CancellationToken cancellationToken)
+    protected virtual async Task<SearchPurchasedProductsResponse> SearchAsync(SearchPurchasedProductsQuery request, PurchasedProductHistoryRequest criteria, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(criteria.StoreId))
         {
@@ -115,163 +116,166 @@ public class SearchPurchasedProductsQueryHandler :
             throw new ExecutionError("Organization Id is required.") { Code = Constants.ValidationErrorCode };
         }
 
-        var lines = await _purchasedProductLineService.GetLinesAsync(criteria);
+        var summaries = await _purchasedProductHistoryService.GetSummariesAsync(criteria);
 
         if (!request.ProductIds.IsNullOrEmpty())
         {
             var productIds = request.ProductIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            lines = lines.Where(x => productIds.Contains(x.ProductId)).ToList();
+            summaries = summaries.Where(x => productIds.Contains(x.ProductId)).ToList();
         }
 
-        var products = GroupByProduct(lines);
+        var products = summaries.Select(CreatePurchasedProduct).ToList();
         var store = await _storeService.GetByIdAsync(request.StoreId);
-
-        await LoadCurrentProductsAsync(request, store, products, cancellationToken);
+        var catalogInfos = await LoadCatalogInfosAsync(request, store, products, cancellationToken);
 
         var lowStockThreshold = GetLowStockThreshold(store);
         var now = _timeProvider.GetUtcNow().UtcDateTime;
 
         foreach (var product in products)
         {
+            ApplyCatalogInfo(product, catalogInfos.GetValueOrDefault(product.ProductId));
             EvaluateFlags(product, request, lowStockThreshold, now);
         }
 
         var found = products.Where(x => MatchesKeyword(x, request.Keyword)).ToList();
         var filtered = found.Where(x => MatchesQuickFilter(x, request.QuickFilter)).ToList();
-        var sorted = Sort(filtered, request.Sort).ToList();
+        var page = Sort(filtered, request.Sort).Skip(request.Skip).Take(request.Take).ToList();
+
+        if (IsOrdersRequested(request))
+        {
+            await LoadOrdersAsync(criteria, page);
+        }
 
         return new SearchPurchasedProductsResponse
         {
-            TotalCount = sorted.Count,
-            Results = sorted.Skip(request.Skip).Take(request.Take).ToList(),
+            TotalCount = filtered.Count,
+            Results = page,
             QuickFilters = GetQuickFilters(found),
         };
     }
 
-    protected virtual IList<ExpPurchasedProduct> GroupByProduct(IEnumerable<PurchasedProductLine> lines)
+    protected virtual ExpPurchasedProduct CreatePurchasedProduct(PurchasedProductSummary summary)
     {
-        var result = new List<ExpPurchasedProduct>();
+        var lastLine = summary.LastLine;
 
-        foreach (var group in lines.Where(x => !string.IsNullOrEmpty(x.ProductId)).GroupBy(x => x.ProductId, StringComparer.OrdinalIgnoreCase))
-        {
-            var allLines = group
-                .OrderByDescending(x => x.OrderDate)
-                .ThenByDescending(x => x.OrderNumber)
-                .ThenByDescending(x => x.Quantity)
-                .ToList();
+        var product = AbstractTypeFactory<ExpPurchasedProduct>.TryCreateInstance();
+        product.ProductId = summary.ProductId;
+        product.Name = lastLine.Name;
+        product.Sku = lastLine.Sku;
+        product.ImageUrl = lastLine.ImageUrl;
+        product.CatalogId = lastLine.CatalogId;
+        product.CategoryId = lastLine.CategoryId;
+        product.OrdersCount = summary.OrdersCount;
+        product.Quantity = summary.Quantity;
+        product.LastOrderedDate = lastLine.OrderDate;
+        product.LastLine = lastLine;
+        product.LastQuantity = summary.LastQuantity;
+        product.ReorderIntervalDays = GetReorderIntervalDays(summary);
 
-            var countedLines = allLines.Where(x => !x.IsCancelled).ToList();
-
-            // Bought only in cancelled orders or lines: not a purchased product.
-            if (countedLines.Count == 0)
-            {
-                continue;
-            }
-
-            var lastLine = countedLines[0];
-
-            var product = AbstractTypeFactory<ExpPurchasedProduct>.TryCreateInstance();
-            product.ProductId = lastLine.ProductId;
-            product.Name = lastLine.Name;
-            product.Sku = lastLine.Sku;
-            product.ImageUrl = lastLine.ImageUrl;
-            product.CatalogId = lastLine.CatalogId;
-            product.CategoryId = lastLine.CategoryId;
-            product.OrdersCount = countedLines.Select(x => x.OrderId).Distinct().Count();
-            product.Quantity = countedLines.Sum(x => x.Quantity);
-            product.LastOrderedDate = lastLine.OrderDate;
-            product.LastLine = lastLine;
-            product.LastQuantity = countedLines.Where(x => x.OrderId == lastLine.OrderId).Sum(x => x.Quantity);
-            product.ReorderIntervalDays = GetReorderIntervalDays(countedLines);
-            product.Lines = allLines;
-
-            result.Add(product);
-        }
-
-        return result;
+        return product;
     }
 
-    protected virtual int? GetReorderIntervalDays(IList<PurchasedProductLine> countedLines)
+    /// <summary>
+    /// The average gap between consecutive order days: the days from the first to the last one, divided by the number of gaps.
+    /// </summary>
+    protected virtual int? GetReorderIntervalDays(PurchasedProductSummary summary)
     {
-        var orderDays = countedLines
-            .Select(x => x.OrderDate.Date)
-            .Distinct()
-            .OrderByDescending(x => x)
-            .ToList();
-
-        if (orderDays.Count < 2)
+        if (summary.OrderDaysCount < 2)
         {
             return null;
         }
 
-        var averageDays = orderDays
-            .Zip(orderDays.Skip(1), (newer, older) => (newer - older).TotalDays)
-            .Average();
+        var averageDays = (summary.LastLine.OrderDate.Date - summary.FirstOrderDate.Date).TotalDays / (summary.OrderDaysCount - 1);
 
         return Math.Max(1, (int)Math.Round(averageDays, MidpointRounding.AwayFromZero));
     }
 
-    protected virtual async Task LoadCurrentProductsAsync(SearchPurchasedProductsQuery request, Store store, IList<ExpPurchasedProduct> products, CancellationToken cancellationToken)
+    protected virtual bool IsOrdersRequested(SearchPurchasedProductsQuery request)
+    {
+        return request.IncludeFields.Any(field => _ordersFieldPaths.Any(path =>
+            field.EqualsIgnoreCase(path) || field.StartsWith($"{path}.", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    protected virtual async Task LoadOrdersAsync(PurchasedProductHistoryRequest criteria, IList<ExpPurchasedProduct> products)
     {
         if (products.Count == 0)
         {
             return;
         }
 
-        var productsById = products.ToDictionary(x => x.ProductId, StringComparer.OrdinalIgnoreCase);
-        var productIds = productsById.Keys.Order(StringComparer.OrdinalIgnoreCase).ToList();
+        var lines = await _purchasedProductHistoryService.GetLinesAsync(criteria, products.Select(x => x.ProductId).ToList());
+        var linesByProductId = lines.ToLookup(x => x.ProductId, StringComparer.OrdinalIgnoreCase);
 
-        foreach (var expProduct in await GetCurrentProductsAsync(request, store, productIds, cancellationToken))
+        foreach (var product in products)
         {
-            if (productsById.TryGetValue(expProduct.Id, out var product))
-            {
-                product.Product = expProduct;
-            }
+            product.Lines = linesByProductId[product.ProductId]
+                .OrderByDescending(x => x.OrderDate)
+                .ThenByDescending(x => x.OrderNumber)
+                .ThenByDescending(x => x.Quantity)
+                .ToList();
         }
     }
 
-    /// <summary>
-    /// The products are cached and shared with later requests, so they must not be changed.
-    /// </summary>
-    protected virtual async Task<IList<ExpProduct>> GetCurrentProductsAsync(SearchPurchasedProductsQuery request, Store store, IList<string> productIds, CancellationToken cancellationToken)
+    protected virtual async Task<IReadOnlyDictionary<string, PurchasedProductCatalogInfo>> LoadCatalogInfosAsync(SearchPurchasedProductsQuery request, Store store, IList<ExpPurchasedProduct> products, CancellationToken cancellationToken)
     {
-        var cacheKey = GetCurrentProductsCacheKey(request, store, productIds);
+        if (products.Count == 0)
+        {
+            return new Dictionary<string, PurchasedProductCatalogInfo>();
+        }
+
+        var productIds = products
+            .Select(x => x.ProductId)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var catalogInfos = await GetCatalogInfosAsync(request, store, productIds, cancellationToken);
+
+        return catalogInfos.ToDictionary(x => x.ProductId, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The catalog data is cached and shared with later requests, so it must not be changed.
+    /// </summary>
+    protected virtual async Task<IList<PurchasedProductCatalogInfo>> GetCatalogInfosAsync(SearchPurchasedProductsQuery request, Store store, IList<string> productIds, CancellationToken cancellationToken)
+    {
+        var cacheKey = GetCatalogInfosCacheKey(request, store, productIds);
 
         return await _platformMemoryCache.GetOrCreateExclusiveAsync(cacheKey, async options =>
         {
-            ConfigureCurrentProductsCache(options);
+            ConfigureCatalogInfosCache(options);
 
-            return await LoadCurrentProductsNoCacheAsync(request, store, productIds, cancellationToken);
+            return await LoadCatalogInfosNoCacheAsync(request, store, productIds, cancellationToken);
         });
     }
 
     /// <summary>
     /// Hashes the catalog query that loads all the products, so the key covers every input of the load.
     /// </summary>
-    protected virtual string GetCurrentProductsCacheKey(SearchPurchasedProductsQuery request, Store store, IList<string> productIds)
+    protected virtual string GetCatalogInfosCacheKey(SearchPurchasedProductsQuery request, Store store, IList<string> productIds)
     {
-        return CacheKey.With(GetType(), nameof(GetCurrentProductsAsync), CreateLoadProductsQuery(request, store, productIds).GetJsonSha256Hex());
+        return CacheKey.With(GetType(), nameof(GetCatalogInfosAsync), CreateLoadProductsQuery(request, store, productIds).GetJsonSha256Hex());
     }
 
-    protected virtual void ConfigureCurrentProductsCache(MemoryCacheEntryOptions options)
+    protected virtual void ConfigureCatalogInfosCache(MemoryCacheEntryOptions options)
     {
         options.AddExpirationToken(GenericCachingRegion<Price>.CreateChangeToken());
         options.AddExpirationToken(GenericCachingRegion<PricelistAssignment>.CreateChangeToken());
         options.AddExpirationToken(GenericSearchCachingRegion<Promotion>.CreateChangeToken());
-        options.AbsoluteExpirationRelativeToNow = ShorterOf(options.AbsoluteExpirationRelativeToNow, ProductCacheExpiration);
+        options.AbsoluteExpirationRelativeToNow = ShorterOf(options.AbsoluteExpirationRelativeToNow, CatalogCacheExpiration);
         options.SlidingExpiration = null;
     }
 
-    protected virtual async Task<IList<ExpProduct>> LoadCurrentProductsNoCacheAsync(SearchPurchasedProductsQuery request, Store store, IList<string> productIds, CancellationToken cancellationToken)
+    protected virtual async Task<IList<PurchasedProductCatalogInfo>> LoadCatalogInfosNoCacheAsync(SearchPurchasedProductsQuery request, Store store, IList<string> productIds, CancellationToken cancellationToken)
     {
-        var result = new List<ExpProduct>();
+        var result = new List<PurchasedProductCatalogInfo>();
 
         foreach (var batch in productIds.Chunk(ProductBatchSize))
         {
             var response = await _mediator.Send(CreateLoadProductsQuery(request, store, batch), cancellationToken);
 
             // Loading by id, unlike a catalog search, also returns inactive products, which are no longer sold.
-            result.AddRange((response.Products ?? []).Where(x => x.IndexedProduct?.IsActive == true));
+            result.AddRange((response.Products ?? []).Where(x => x.IndexedProduct?.IsActive == true).Select(CreateCatalogInfo));
         }
 
         return result;
@@ -292,6 +296,42 @@ public class SearchPurchasedProductsQueryHandler :
         return query;
     }
 
+    protected virtual PurchasedProductCatalogInfo CreateCatalogInfo(ExpProduct expProduct)
+    {
+        var catalogInfo = AbstractTypeFactory<PurchasedProductCatalogInfo>.TryCreateInstance();
+        catalogInfo.ProductId = expProduct.Id;
+        catalogInfo.BrandName = GetBrandName(expProduct);
+        catalogInfo.AvailableQuantity = expProduct.IndexedProduct?.TrackInventory == true ? expProduct.AvailableQuantity : null;
+        catalogInfo.Price = GetCurrentPrice(expProduct);
+
+        return catalogInfo;
+    }
+
+    protected virtual string GetBrandName(ExpProduct expProduct)
+    {
+        return expProduct.IndexedProduct?.Properties
+            ?.FirstOrDefault(x => x.Name.EqualsIgnoreCase(DefaultBrandPropertyName))
+            ?.Values
+            ?.FirstOrDefault(x => x.Value != null)
+            ?.Value
+            ?.ToString();
+    }
+
+    protected virtual ProductPrice GetCurrentPrice(ExpProduct expProduct)
+    {
+        return expProduct.AllPrices?.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// A product missing from the catalog data is no longer sold (deleted or inactive).
+    /// </summary>
+    protected virtual void ApplyCatalogInfo(ExpPurchasedProduct product, PurchasedProductCatalogInfo catalogInfo)
+    {
+        product.BrandName = catalogInfo?.BrandName;
+        product.AvailableQuantity = catalogInfo?.AvailableQuantity;
+        product.CurrentPrice = catalogInfo?.Price;
+    }
+
     protected virtual int GetLowStockThreshold(Store store)
     {
         return store?.Settings.GetValue<int>(XOrderSettings.PurchasedProductsLowStockThreshold)
@@ -300,13 +340,7 @@ public class SearchPurchasedProductsQueryHandler :
 
     protected virtual void EvaluateFlags(ExpPurchasedProduct product, SearchPurchasedProductsQuery request, int lowStockThreshold, DateTime now)
     {
-        var expProduct = product.Product;
-
-        product.BrandName = GetBrandName(expProduct);
-        product.AvailableQuantity = expProduct?.IndexedProduct?.TrackInventory == true ? expProduct.AvailableQuantity : null;
         product.IsLowStock = product.AvailableQuantity <= lowStockThreshold;
-
-        product.CurrentPrice = GetCurrentPrice(product);
         product.IsPriceChanged = product.CurrentPrice != null && IsPriceChanged(product.CurrentPrice, product.LastLine);
 
         if (product.ReorderIntervalDays is { } intervalDays)
@@ -314,21 +348,6 @@ public class SearchPurchasedProductsQueryHandler :
             var daysSinceLastOrder = Math.Max(0, (now.Date - product.LastOrderedDate.Date).Days);
             product.IsReorderDue = daysSinceLastOrder >= (int)Math.Round(intervalDays * ReorderDueRatio, MidpointRounding.AwayFromZero);
         }
-    }
-
-    protected virtual string GetBrandName(ExpProduct expProduct)
-    {
-        return expProduct?.IndexedProduct?.Properties
-            ?.FirstOrDefault(x => x.Name.EqualsIgnoreCase(DefaultBrandPropertyName))
-            ?.Values
-            ?.FirstOrDefault(x => x.Value != null)
-            ?.Value
-            ?.ToString();
-    }
-
-    protected virtual ProductPrice GetCurrentPrice(ExpPurchasedProduct product)
-    {
-        return product.Product?.AllPrices?.FirstOrDefault();
     }
 
     protected virtual bool IsPriceChanged(ProductPrice currentPrice, PurchasedProductLine lastLine)

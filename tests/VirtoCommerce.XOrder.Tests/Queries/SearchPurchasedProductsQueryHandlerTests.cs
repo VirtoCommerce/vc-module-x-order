@@ -44,22 +44,27 @@ public class SearchPurchasedProductsQueryHandlerTests
     private static readonly DateTime Now = new(2026, 6, 15, 12, 0, 0, DateTimeKind.Utc);
     private static readonly Currency Usd = new(Language.InvariantLanguage, "USD") { RoundingPolicy = new DefaultMoneyRoundingPolicy() };
 
-    private readonly Mock<IPurchasedProductLineService> _lineServiceMock = new();
+    private readonly Mock<IPurchasedProductHistoryService> _historyServiceMock = new();
     private readonly Mock<IMediator> _mediatorMock = new();
     private readonly Mock<IStoreService> _storeServiceMock = new();
     private readonly TimeProvider _timeProvider = Mock.Of<TimeProvider>(x => x.GetUtcNow() == new DateTimeOffset(Now));
     private PlatformMemoryCache _platformMemoryCache = CreatePlatformMemoryCache(cacheEnabled: true);
 
+    private readonly List<PurchasedProductSummary> _summaries = [];
     private readonly List<PurchasedProductLine> _lines = [];
     private readonly List<ExpProduct> _catalogProducts = [];
-    private PurchasedProductLinesRequest _criteria;
+    private PurchasedProductHistoryRequest _criteria;
 
     public SearchPurchasedProductsQueryHandlerTests()
     {
-        _lineServiceMock
-            .Setup(x => x.GetLinesAsync(It.IsAny<PurchasedProductLinesRequest>()))
-            .Callback<PurchasedProductLinesRequest>(criteria => _criteria = criteria)
-            .ReturnsAsync(_lines);
+        _historyServiceMock
+            .Setup(x => x.GetSummariesAsync(It.IsAny<PurchasedProductHistoryRequest>()))
+            .Callback<PurchasedProductHistoryRequest>(criteria => _criteria = criteria)
+            .ReturnsAsync(_summaries);
+
+        _historyServiceMock
+            .Setup(x => x.GetLinesAsync(It.IsAny<PurchasedProductHistoryRequest>(), It.IsAny<IList<string>>()))
+            .ReturnsAsync((PurchasedProductHistoryRequest _, IList<string> productIds) => _lines.Where(x => productIds.Contains(x.ProductId)).ToList());
 
         _mediatorMock
             .Setup(x => x.Send(It.IsAny<LoadProductsQuery>(), It.IsAny<CancellationToken>()))
@@ -70,48 +75,23 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     [Fact]
-    public async Task Handle_AggregatesLinesPerProduct_WithoutCancelledOrders()
+    public async Task Handle_MapsTheSummaryOfEachProduct()
     {
-        AddLine("o1", "1", daysAgo: 30, "p1", quantity: 2, price: 10m);
-        AddLine("o2", "2", daysAgo: 10, "p1", quantity: 3, price: 12m);
-        AddLine("o3", "3", daysAgo: 5, "p1", quantity: 7, price: 9m, isCancelled: true);
+        var summary = AddProduct("p1", daysAgo: 10, quantity: 3, price: 12m, name: "Cordless drill", sku: "SKU-1");
+        summary.OrdersCount = 2;
+        summary.Quantity = 5;
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
         var product = response.Results.Should().ContainSingle().Subject;
         product.ProductId.Should().Be("p1");
+        product.Name.Should().Be("Cordless drill");
+        product.Sku.Should().Be("SKU-1");
         product.OrdersCount.Should().Be(2);
         product.Quantity.Should().Be(5);
         product.LastQuantity.Should().Be(3);
-        product.LastLine.PlacedPrice.Should().Be(12m);
-        product.LastOrderedDate.Should().Be(_lines[1].OrderDate);
-        product.Lines.Select(x => x.OrderId).Should().Equal("o3", "o2", "o1");
-    }
-
-    [Fact]
-    public async Task Handle_ProductBoughtOnlyInCancelledOrders_IsNotListed()
-    {
-        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m, isCancelled: true);
-
-        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
-
-        response.TotalCount.Should().Be(0);
-        response.Results.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task Handle_SameProductTwiceInLastOrder_SumsLastQuantity()
-    {
-        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 2, price: 10m);
-        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 4, price: 10m);
-
-        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
-
-        var product = response.Results.Should().ContainSingle().Subject;
-        product.OrdersCount.Should().Be(1);
-        product.LastQuantity.Should().Be(6);
-        product.ReorderIntervalDays.Should().BeNull();
-        product.IsReorderDue.Should().BeFalse();
+        product.LastLine.Should().BeSameAs(summary.LastLine);
+        product.LastOrderedDate.Should().Be(OrderDate(10));
     }
 
     [Theory]
@@ -119,10 +99,8 @@ public class SearchPurchasedProductsQueryHandlerTests
     [InlineData(16, false)]
     public async Task Handle_ReorderDue_WhenMostOfTheUsualIntervalHasPassed(int daysSinceLastOrder, bool expectedDue)
     {
-        // Orders 20 days apart: due from round(20 * 0.85) = 17 days after the last one.
-        AddLine("o1", "1", daysAgo: daysSinceLastOrder + 40, "p1", quantity: 1, price: 10m);
-        AddLine("o2", "2", daysAgo: daysSinceLastOrder + 20, "p1", quantity: 1, price: 10m);
-        AddLine("o3", "3", daysAgo: daysSinceLastOrder, "p1", quantity: 1, price: 10m);
+        // Ordered on three days 20 days apart: due from round(20 * 0.85) = 17 days after the last one.
+        AddProduct("p1", daysAgo: daysSinceLastOrder, firstDaysAgo: daysSinceLastOrder + 40, orderDaysCount: 3);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
@@ -132,10 +110,10 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     [Fact]
-    public async Task Handle_OrdersOnTheSameDay_DoNotMakeAnInterval()
+    public async Task Handle_OrderedOnOneDay_HasNoReorderInterval()
     {
-        AddLine("o1", "1", daysAgo: 1, "p1", quantity: 1, price: 10m, hour: 1);
-        AddLine("o2", "2", daysAgo: 1, "p1", quantity: 1, price: 10m, hour: 3);
+        var summary = AddProduct("p1", daysAgo: 1);
+        summary.OrdersCount = 2;
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
@@ -147,9 +125,8 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_RepeatOrderOnTheSameDay_DoesNotShortenTheInterval()
     {
-        AddLine("o1", "1", daysAgo: 30, "p1", quantity: 1, price: 10m);
-        AddLine("o2", "2", daysAgo: 0, "p1", quantity: 1, price: 10m, hour: 0);
-        AddLine("o3", "3", daysAgo: 0, "p1", quantity: 1, price: 10m, hour: 1);
+        var summary = AddProduct("p1", daysAgo: 0, firstDaysAgo: 30, orderDaysCount: 2);
+        summary.OrdersCount = 3;
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
@@ -158,24 +135,13 @@ public class SearchPurchasedProductsQueryHandlerTests
         product.IsReorderDue.Should().BeFalse();
     }
 
-    [Fact]
-    public async Task Handle_ProductIdsDifferingOnlyInCase_AreOneProduct()
-    {
-        AddLine("o1", "1", daysAgo: 10, "P1", quantity: 1, price: 10m);
-        AddLine("o2", "2", daysAgo: 5, "p1", quantity: 2, price: 10m);
-
-        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
-
-        response.Results.Should().ContainSingle().Which.Quantity.Should().Be(3);
-    }
-
     [Theory]
     [InlineData("10.04", false)]
     [InlineData("10.05", true)]
     [InlineData("9.90", true)]
     public async Task Handle_PriceChanged_FromHalfAPercent(string currentPrice, bool expectedChanged)
     {
-        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m);
+        AddProduct("p1", daysAgo: 3, price: 10m);
         AddCatalogProduct("p1", decimal.Parse(currentPrice, CultureInfo.InvariantCulture));
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
@@ -186,7 +152,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_PriceInAnotherCurrency_IsNotComparedWithThePricePaid()
     {
-        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m, currency: "EUR");
+        AddProduct("p1", daysAgo: 3, price: 10m, currency: "EUR");
         AddCatalogProduct("p1", price: 20m);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
@@ -202,33 +168,12 @@ public class SearchPurchasedProductsQueryHandlerTests
     [InlineData(1, "10", false)]
     public async Task Handle_PriceChanged_ComparesWithTheTierOfTheLastQuantity(int quantity, string pricePaid, bool expectedChanged)
     {
-        AddLine("o1", "1", daysAgo: 3, "p1", quantity, decimal.Parse(pricePaid, CultureInfo.InvariantCulture));
+        AddProduct("p1", daysAgo: 3, quantity, decimal.Parse(pricePaid, CultureInfo.InvariantCulture));
         AddCatalogProduct("p1", price: 10m, tierPrices: [(1, 10m), (100, 8m)]);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
         response.Results.Single().IsPriceChanged.Should().Be(expectedChanged);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Handle_TwoLinesInTheLastOrder_ComparesThePriceOfTheLargerOne(bool largerLineFirst)
-    {
-        (int Quantity, decimal Price)[] lines = [(100, 8m), (10, 10m)];
-
-        foreach (var (quantity, price) in largerLineFirst ? lines : lines.Reverse())
-        {
-            AddLine("o1", "1", daysAgo: 3, "p1", quantity, price);
-        }
-
-        AddCatalogProduct("p1", price: 10m, tierPrices: [(1, 10m), (100, 8m)]);
-
-        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
-
-        var product = response.Results.Single();
-        product.LastLine.Quantity.Should().Be(100);
-        product.IsPriceChanged.Should().BeFalse();
     }
 
     [Theory]
@@ -239,7 +184,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     public async Task Handle_LowStock_AtOrBelowTheStoreThreshold(bool trackInventory, long inStock, int threshold, bool expectedLowStock)
     {
         SetLowStockThreshold(threshold);
-        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m);
+        AddProduct("p1", daysAgo: 3);
         AddCatalogProduct("p1", price: 10m, inStock: inStock, trackInventory: trackInventory);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
@@ -252,14 +197,14 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_ProductNoLongerInCatalog_HasNoCurrentPriceOrStock()
     {
-        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m);
+        AddProduct("p1", daysAgo: 3);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
         var product = response.Results.Single();
-        product.Product.Should().BeNull();
         product.CurrentPrice.Should().BeNull();
         product.AvailableQuantity.Should().BeNull();
+        product.BrandName.Should().BeNull();
         product.IsLowStock.Should().BeFalse();
         product.IsPriceChanged.Should().BeFalse();
     }
@@ -267,13 +212,12 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_InactiveProduct_HasNoCurrentPriceOrStock()
     {
-        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m);
+        AddProduct("p1", daysAgo: 3);
         AddCatalogProduct("p1", price: 20m, isActive: false);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
         var product = response.Results.Single();
-        product.Product.Should().BeNull();
         product.CurrentPrice.Should().BeNull();
         product.AvailableQuantity.Should().BeNull();
         product.IsPriceChanged.Should().BeFalse();
@@ -287,8 +231,8 @@ public class SearchPurchasedProductsQueryHandlerTests
     [InlineData("acme saw", null)]
     public async Task Handle_Keyword_MatchesNameSkuOrBrand(string keyword, string expectedProductId)
     {
-        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m, name: "Cordless drill", sku: "SKU-1");
-        AddLine("o1", "1", daysAgo: 3, "p2", quantity: 1, price: 10m, name: "Hand saw", sku: "SKU-2");
+        AddProduct("p1", daysAgo: 3, name: "Cordless drill", sku: "SKU-1");
+        AddProduct("p2", daysAgo: 3, name: "Hand saw", sku: "SKU-2");
         AddCatalogProduct("p1", price: 10m, brand: "Acme");
         AddCatalogProduct("p2", price: 10m, brand: "Toolco");
 
@@ -301,9 +245,9 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_QuickFilter_FiltersResultsAndCountsEveryFilterForTheKeyword()
     {
-        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m, name: "Drill A");
-        AddLine("o1", "1", daysAgo: 3, "p2", quantity: 1, price: 10m, name: "Drill B");
-        AddLine("o1", "1", daysAgo: 3, "p3", quantity: 1, price: 10m, name: "Saw");
+        AddProduct("p1", daysAgo: 3, name: "Drill A");
+        AddProduct("p2", daysAgo: 3, name: "Drill B");
+        AddProduct("p3", daysAgo: 3, name: "Saw");
         AddCatalogProduct("p1", price: 12m);
         AddCatalogProduct("p2", price: 10m, inStock: 5);
         AddCatalogProduct("p3", price: 15m, inStock: 1);
@@ -326,7 +270,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_UnknownQuickFilter_ReturnsNothing()
     {
-        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m);
+        AddProduct("p1", daysAgo: 3);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { QuickFilter = "unknown" });
 
@@ -344,9 +288,9 @@ public class SearchPurchasedProductsQueryHandlerTests
     [InlineData("price", new[] { "p1", "p2", "p3" })]
     public async Task Handle_Sort(string sort, string[] expectedProductIds)
     {
-        AddLine("o1", "1", daysAgo: 30, "p1", quantity: 5, price: 10m, name: "Anchor");
-        AddLine("o2", "2", daysAgo: 1, "p2", quantity: 1, price: 10m, name: "Bolt");
-        AddLine("o3", "3", daysAgo: 10, "p3", quantity: 9, price: 10m, name: "Clamp");
+        AddProduct("p1", daysAgo: 30, quantity: 5, name: "Anchor");
+        AddProduct("p2", daysAgo: 1, quantity: 1, name: "Bolt");
+        AddProduct("p3", daysAgo: 10, quantity: 9, name: "Clamp");
         AddCatalogProduct("p1", price: 5m);
         AddCatalogProduct("p2", price: 50m);
 
@@ -360,7 +304,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     {
         for (var i = 1; i <= 5; i++)
         {
-            AddLine($"o{i}", $"{i}", daysAgo: i, $"p{i}", quantity: 1, price: 10m);
+            AddProduct($"p{i}", daysAgo: i);
         }
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { Skip = 2, Take = 2 });
@@ -372,12 +316,48 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_ProductIds_ReturnsOnlyThoseProducts()
     {
-        AddLine("o1", "1", daysAgo: 3, "p1", quantity: 1, price: 10m);
-        AddLine("o1", "1", daysAgo: 3, "p2", quantity: 1, price: 10m);
+        AddProduct("p1", daysAgo: 3);
+        AddProduct("p2", daysAgo: 3);
 
-        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { ProductIds = ["p2"] });
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { ProductIds = ["P2"] });
 
         response.Results.Select(x => x.ProductId).Should().Equal("p2");
+    }
+
+    [Theory]
+    [InlineData("items.orders.orderNumber")]
+    [InlineData("edges.node.orders.orderNumber")]
+    public async Task Handle_OrdersRequested_ReadsTheOrderLinesOfThePageProductsNewestFirst(string ordersField)
+    {
+        AddProduct("p1", daysAgo: 1);
+        AddProduct("p2", daysAgo: 2);
+        AddProduct("p3", daysAgo: 3);
+        AddLine("1", daysAgo: 20, "p2");
+        AddLine("2", daysAgo: 2, "p2", isCancelled: true);
+        AddLine("3", daysAgo: 2, "p2");
+        AddLine("4", daysAgo: 3, "p3");
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { Skip = 1, Take = 1, IncludeFields = ["items.productId", ordersField] });
+
+        var product = response.Results.Should().ContainSingle().Subject;
+        product.ProductId.Should().Be("p2");
+        product.Lines.Select(x => x.OrderNumber).Should().Equal("3", "2", "1");
+        _historyServiceMock.Verify(x => x.GetLinesAsync(_criteria, It.Is<IList<string>>(ids => ids.SequenceEqual(new[] { "p2" }))), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("items.ordersCount")]
+    [InlineData("edges.node.ordersCount")]
+    public async Task Handle_OrdersNotRequested_DoesNotReadTheOrderLines(string includeField)
+    {
+        AddProduct("p1", daysAgo: 1);
+        AddLine("1", daysAgo: 1, "p1");
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { IncludeFields = includeField == null ? [] : [includeField] });
+
+        response.Results.Should().ContainSingle().Which.Lines.Should().BeEmpty();
+        _historyServiceMock.Verify(x => x.GetLinesAsync(It.IsAny<PurchasedProductHistoryRequest>(), It.IsAny<IList<string>>()), Times.Never);
     }
 
     [Fact]
@@ -385,7 +365,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     {
         for (var i = 1; i <= 150; i++)
         {
-            AddLine($"o{i}", $"{i}", daysAgo: 1, $"p{i}", quantity: 1, price: 10m);
+            AddProduct($"p{i}", daysAgo: 1);
             AddCatalogProduct($"p{i}", price: 10m);
         }
 
@@ -396,15 +376,18 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     [Fact]
-    public async Task Handle_SameBuyerAgain_ReusesTheCatalogProducts()
+    public async Task Handle_SameBuyerAgain_ReusesTheCatalogData()
     {
-        AddLine("o1", "1", 10, "p1", 1, 10m);
-        AddCatalogProduct("p1", 10m);
+        AddProduct("p1", daysAgo: 10);
+        AddCatalogProduct("p1", price: 10m, brand: "Acme");
 
         await SearchAsync(new SearchCustomerPurchasedProductsQuery());
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { Sort = "name", Keyword = "p1" });
 
-        response.Results.Should().ContainSingle().Which.CurrentPrice.ActualPrice.Amount.Should().Be(10m);
+        var product = response.Results.Should().ContainSingle().Subject;
+        product.CurrentPrice.ActualPrice.Amount.Should().Be(10m);
+        product.BrandName.Should().Be("Acme");
+        product.AvailableQuantity.Should().Be(1000);
         VerifyCatalogLoads(Times.Once());
     }
 
@@ -415,8 +398,8 @@ public class SearchPurchasedProductsQueryHandlerTests
     [InlineData(null, null, null, "de-DE")]
     public async Task Handle_AnotherUserOrganizationCurrencyOrCulture_LoadsTheCatalogAgain(string userId, string organizationId, string currencyCode, string cultureName)
     {
-        AddLine("o1", "1", 10, "p1", 1, 10m);
-        AddCatalogProduct("p1", 10m);
+        AddProduct("p1", daysAgo: 10);
+        AddCatalogProduct("p1", price: 10m);
 
         await SearchAsync(new SearchCustomerPurchasedProductsQuery());
         await SearchAsync(new SearchCustomerPurchasedProductsQuery { UserId = userId, OrganizationId = organizationId, CurrencyCode = currencyCode, CultureName = cultureName });
@@ -430,8 +413,8 @@ public class SearchPurchasedProductsQueryHandlerTests
     [InlineData(nameof(Promotion))]
     public async Task Handle_PricesOrPromotionsChanged_LoadsTheCatalogAgain(string changed)
     {
-        AddLine("o1", "1", 10, "p1", 1, 10m);
-        AddCatalogProduct("p1", 10m);
+        AddProduct("p1", daysAgo: 10);
+        AddCatalogProduct("p1", price: 10m);
 
         await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
@@ -452,8 +435,8 @@ public class SearchPurchasedProductsQueryHandlerTests
     public async Task Handle_CachingDisabled_LoadsTheCatalogEveryTime()
     {
         _platformMemoryCache = CreatePlatformMemoryCache(cacheEnabled: false);
-        AddLine("o1", "1", 10, "p1", 1, 10m);
-        AddCatalogProduct("p1", 10m);
+        AddProduct("p1", daysAgo: 10);
+        AddCatalogProduct("p1", price: 10m);
 
         await SearchAsync(new SearchCustomerPurchasedProductsQuery());
         await SearchAsync(new SearchCustomerPurchasedProductsQuery());
@@ -464,8 +447,8 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_NoCurrency_LoadsThePricesInTheStoreCurrency()
     {
-        AddLine("o1", "1", 10, "p1", 1, 10m);
-        AddCatalogProduct("p1", 10m);
+        AddProduct("p1", daysAgo: 10);
+        AddCatalogProduct("p1", price: 10m);
 
         await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
@@ -475,9 +458,9 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_IncludeFieldsOverridden_StillLoadsThePriceAndTheActiveFlag()
     {
-        AddLine("o1", "1", 10, "p1", 1, 10m);
-        AddCatalogProduct("p1", 10m);
-        var handler = new PropertiesOnlyQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object, _timeProvider, _platformMemoryCache);
+        AddProduct("p1", daysAgo: 10);
+        AddCatalogProduct("p1", price: 10m);
+        var handler = new PropertiesOnlyQueryHandler(_historyServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object, _timeProvider, _platformMemoryCache);
 
         await handler.Handle(new SearchCustomerPurchasedProductsQuery { StoreId = StoreId, UserId = UserId, Take = 20 }, CancellationToken.None);
 
@@ -511,13 +494,13 @@ public class SearchPurchasedProductsQueryHandlerTests
         var act = () => SearchAsync(new SearchOrganizationPurchasedProductsQuery());
 
         await act.Should().ThrowAsync<ExecutionError>();
-        _lineServiceMock.Verify(x => x.GetLinesAsync(It.IsAny<PurchasedProductLinesRequest>()), Times.Never);
+        _historyServiceMock.Verify(x => x.GetSummariesAsync(It.IsAny<PurchasedProductHistoryRequest>()), Times.Never);
     }
 
     [Fact]
     public async Task Handle_EmptyStoreId_ReturnsValidationError()
     {
-        var handler = new SearchPurchasedProductsQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object, _timeProvider, _platformMemoryCache);
+        var handler = new SearchPurchasedProductsQueryHandler(_historyServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object, _timeProvider, _platformMemoryCache);
 
         var act = () => handler.Handle(new SearchCustomerPurchasedProductsQuery { StoreId = string.Empty, UserId = UserId }, CancellationToken.None);
 
@@ -530,7 +513,7 @@ public class SearchPurchasedProductsQueryHandlerTests
         query.UserId ??= UserId;
         query.Take = query.Take == 0 ? 20 : query.Take;
 
-        var handler = new SearchPurchasedProductsQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object, _timeProvider, _platformMemoryCache);
+        var handler = new SearchPurchasedProductsQueryHandler(_historyServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object, _timeProvider, _platformMemoryCache);
 
         return query switch
         {
@@ -567,14 +550,38 @@ public class SearchPurchasedProductsQueryHandlerTests
             .ReturnsAsync([store]);
     }
 
-    private void AddLine(string orderId, string orderNumber, int daysAgo, string productId, int quantity, decimal price,
-        bool isCancelled = false, string currency = "USD", string name = null, string sku = null, int hour = 1)
+    private PurchasedProductSummary AddProduct(string productId, int daysAgo, int quantity = 1, decimal price = 10m,
+        int? firstDaysAgo = null, int orderDaysCount = 1, string currency = "USD", string name = null, string sku = null)
     {
-        _lines.Add(new PurchasedProductLine
+        var summary = new PurchasedProductSummary
         {
-            OrderId = orderId,
+            ProductId = productId,
+            OrdersCount = 1,
+            Quantity = quantity,
+            FirstOrderDate = OrderDate(firstDaysAgo ?? daysAgo),
+            OrderDaysCount = orderDaysCount,
+            LastQuantity = quantity,
+            LastLine = CreateLine($"{productId}-last", daysAgo, productId, quantity, price, isCancelled: false, currency, name, sku),
+        };
+
+        _summaries.Add(summary);
+
+        return summary;
+    }
+
+    private void AddLine(string orderNumber, int daysAgo, string productId, bool isCancelled = false)
+    {
+        _lines.Add(CreateLine(orderNumber, daysAgo, productId, quantity: 1, price: 10m, isCancelled, currency: "USD", name: null, sku: null));
+    }
+
+    private static PurchasedProductLine CreateLine(string orderNumber, int daysAgo, string productId, int quantity, decimal price,
+        bool isCancelled, string currency, string name, string sku)
+    {
+        return new PurchasedProductLine
+        {
+            OrderId = $"o-{orderNumber}",
             OrderNumber = orderNumber,
-            OrderDate = Now.Date.AddDays(-daysAgo).AddHours(hour),
+            OrderDate = OrderDate(daysAgo),
             Status = isCancelled ? "Cancelled" : "Completed",
             IsCancelled = isCancelled,
             ProductId = productId,
@@ -584,7 +591,12 @@ public class SearchPurchasedProductsQueryHandlerTests
             PlacedPrice = price,
             PlacedPriceWithTax = price,
             Currency = currency,
-        });
+        };
+    }
+
+    private static DateTime OrderDate(int daysAgo)
+    {
+        return Now.Date.AddDays(-daysAgo).AddHours(1);
     }
 
     private void AddCatalogProduct(string productId, decimal price, long inStock = 1000, bool trackInventory = true, string brand = null,
@@ -618,12 +630,12 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     private sealed class PropertiesOnlyQueryHandler(
-        IPurchasedProductLineService purchasedProductLineService,
+        IPurchasedProductHistoryService purchasedProductHistoryService,
         IMediator mediator,
         IStoreService storeService,
         TimeProvider timeProvider,
         IPlatformMemoryCache platformMemoryCache)
-        : SearchPurchasedProductsQueryHandler(purchasedProductLineService, mediator, storeService, timeProvider, platformMemoryCache)
+        : SearchPurchasedProductsQueryHandler(purchasedProductHistoryService, mediator, storeService, timeProvider, platformMemoryCache)
     {
         protected override IList<string> ProductIncludeFields => ["properties"];
     }
