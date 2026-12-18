@@ -217,7 +217,7 @@ public class SearchOrderQueryHandlerTests
         return SetupOrders(new CustomerOrder { Id = "order-1", Items = items })[0];
     }
 
-    private IList<CustomerOrderAggregate> SetupOrders(params CustomerOrder[] orders)
+    private List<CustomerOrderAggregate> SetupOrders(params CustomerOrder[] orders)
     {
         var aggregates = orders
             .Select(x => new CustomerOrderAggregate(null, null).GrabCustomerOrder(x, null, null, null))
