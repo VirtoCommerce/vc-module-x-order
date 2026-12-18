@@ -41,6 +41,8 @@ namespace VirtoCommerce.XOrder.Core
 
         public Store Store { get; protected set; }
 
+        public IList<string> MatchedLineItemIds { get; set; } = [];
+
         public IList<OrderTotalAggregate> OrderTotals
         {
             get
@@ -209,6 +211,7 @@ namespace VirtoCommerce.XOrder.Core
             var result = MemberwiseClone() as CustomerOrderAggregate;
             result.Order = Order?.Clone() as CustomerOrder;
             result.Currency = Currency?.Clone() as Currency;
+            result.MatchedLineItemIds = MatchedLineItemIds?.ToList();
             return result;
         }
     }
