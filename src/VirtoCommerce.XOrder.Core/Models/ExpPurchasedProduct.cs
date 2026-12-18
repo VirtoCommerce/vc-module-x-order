@@ -45,7 +45,7 @@ public class ExpPurchasedProduct
     public ProductPrice CurrentPrice { get; set; }
 
     /// <summary>
-    /// Null when the product has no current price, is configurable, or is priced in another currency than the last order.
+    /// Null when the product is no longer sold, has no price, is configurable, or is priced in another currency than the last order.
     /// </summary>
     public Money CurrentListPrice { get; set; }
 
