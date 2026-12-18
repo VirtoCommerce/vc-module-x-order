@@ -1,7 +1,7 @@
 namespace VirtoCommerce.XOrder.Core.Queries;
 
 /// <summary>
-/// Products from the signed-in customer's own orders, within their current organization when they have one: the scope of the "orders" query.
+/// The same scope as the customer's order list: their own orders, within their current organization when they have one.
 /// </summary>
 public class SearchCustomerPurchasedProductsQuery : SearchPurchasedProductsQuery
 {

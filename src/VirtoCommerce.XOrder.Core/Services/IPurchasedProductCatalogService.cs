@@ -8,7 +8,7 @@ namespace VirtoCommerce.XOrder.Core.Services;
 public interface IPurchasedProductCatalogService
 {
     /// <summary>
-    /// What the catalog says now about the products that are still sold. The data is cached and shared with later requests, so it must not be changed.
+    /// Returns only products that are still sold. The result is cached and shared with later requests, so it must not be changed.
     /// </summary>
     Task<IList<PurchasedProductCatalogInfo>> GetCatalogInfosAsync(PurchasedProductCatalogContext context, IList<string> productIds, CancellationToken cancellationToken);
 }

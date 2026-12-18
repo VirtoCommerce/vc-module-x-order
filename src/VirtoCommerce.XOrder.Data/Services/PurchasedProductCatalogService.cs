@@ -37,14 +37,14 @@ public class PurchasedProductCatalogService : IPurchasedProductCatalogService
     }
 
     /// <summary>
-    /// Catalog fields loaded for the stock and the brand. The indexed product, the price and the active flag are always loaded.
+    /// Fields for the stock and the brand; an override cannot drop the fields the price and the active flag need.
     /// </summary>
     protected virtual IList<string> ProductIncludeFields => ["availabilityData", "properties"];
 
     protected virtual int ProductBatchSize => DefaultProductBatchSize;
 
     /// <summary>
-    /// How long the catalog data of a buyer's purchases is reused. Only price, price list assignment and promotion changes expire it sooner, so this bounds how old the stock and the brand can be.
+    /// Price changes expire the data sooner, so this bounds how old the stock and the brand can be.
     /// </summary>
     protected virtual TimeSpan CatalogCacheExpiration => TimeSpan.FromMinutes(DefaultCatalogCacheExpirationMinutes);
 

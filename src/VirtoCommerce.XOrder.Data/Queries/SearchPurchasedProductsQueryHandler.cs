@@ -61,7 +61,7 @@ public class SearchPurchasedProductsQueryHandler :
     {
         var criteria = AbstractTypeFactory<PurchasedProductHistoryRequest>.TryCreateInstance();
         criteria.StoreId = request.StoreId;
-        // The authorization handler sets CustomerId, except for an Administrator, who is not checked: their own orders then.
+        // Authorization sets the customer for everyone but an administrator, who then gets their own orders.
         criteria.CustomerId = request.CustomerId ?? request.UserId;
         criteria.OrganizationId = request.OrganizationId;
 
@@ -149,7 +149,7 @@ public class SearchPurchasedProductsQueryHandler :
     }
 
     /// <summary>
-    /// The average gap between consecutive order days: the days from the first to the last one, divided by the number of gaps.
+    /// Gaps between distinct order days, so several orders on one day do not shorten the interval.
     /// </summary>
     protected virtual double? GetReorderIntervalDays(PurchasedProductSummary summary)
     {
@@ -324,7 +324,7 @@ public class SearchPurchasedProductsQueryHandler :
     }
 
     /// <summary>
-    /// Adds one sort column; an unknown column leaves the order as it is.
+    /// Returns the order unchanged for an unknown column, so the default sort can apply.
     /// </summary>
     protected virtual IOrderedEnumerable<ExpPurchasedProduct> SortBy(IOrderedEnumerable<ExpPurchasedProduct> ordered, IEnumerable<ExpPurchasedProduct> products, SortInfo sortInfo)
     {

@@ -6,7 +6,6 @@ using VirtoCommerce.Xapi.Core.Models;
 namespace VirtoCommerce.XOrder.Core.Models;
 
 /// <summary>
-/// A product the buyer has bought, aggregated across the orders in their scope.
 /// Counts, totals and "last" values come from orders and lines that were not cancelled.
 /// </summary>
 public class ExpPurchasedProduct
@@ -26,12 +25,12 @@ public class ExpPurchasedProduct
     public PurchasedProductLine LastLine { get; set; }
 
     /// <summary>
-    /// Units in the last order with the product.
+    /// Summed over every line of the last order, not only the last line.
     /// </summary>
     public int LastQuantity { get; set; }
 
     /// <summary>
-    /// Average number of days between the orders of this product; null until it was ordered at least twice on different days.
+    /// Null until the product was ordered on at least two different days.
     /// </summary>
     public double? ReorderIntervalDays { get; set; }
 
@@ -40,17 +39,17 @@ public class ExpPurchasedProduct
     public bool IsLowStock { get; set; }
 
     /// <summary>
-    /// The price the buyer would pay now; null when the product is no longer sold (deleted or inactive) or has no price.
+    /// Null when the product is no longer sold (deleted or inactive) or has no price.
     /// </summary>
     public ProductPrice CurrentPrice { get; set; }
 
     /// <summary>
-    /// Units available to order now; null when the product is no longer sold (deleted or inactive) or its inventory is not tracked.
+    /// Null when the product is no longer sold (deleted or inactive) or its inventory is not tracked.
     /// </summary>
     public long? AvailableQuantity { get; set; }
 
     /// <summary>
-    /// Every order line with this product, cancelled ones included, newest first. Loaded only when the query asks for the orders.
+    /// Cancelled lines included, newest first. Loaded only when the query asks for the orders.
     /// </summary>
     public IList<PurchasedProductLine> Lines { get; set; } = [];
 }

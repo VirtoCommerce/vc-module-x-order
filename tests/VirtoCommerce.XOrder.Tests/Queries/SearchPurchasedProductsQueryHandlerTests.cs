@@ -101,7 +101,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     [InlineData(13, 11, false)]
     public async Task Handle_ReorderDue_WhenMostOfTheUsualIntervalHasPassed(int intervalDays, int daysSinceLastOrder, bool expectedDue)
     {
-        // Ordered on three days intervalDays apart: due from ceiling(intervalDays * 0.85) days after the last one.
+        // Three order days one interval apart: due once the reorder share of the interval, rounded up, has passed.
         AddProduct("p1", daysAgo: daysSinceLastOrder, firstDaysAgo: daysSinceLastOrder + 2 * intervalDays, orderDaysCount: 3);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
