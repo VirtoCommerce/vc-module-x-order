@@ -96,10 +96,31 @@ public class PurchasedProductCatalogService : IPurchasedProductCatalogService
             var response = await _mediator.Send(CreateLoadProductsQuery(context, batch), cancellationToken);
 
             // Loading by id, unlike a catalog search, also returns inactive products, which are no longer sold.
-            result.AddRange((response.Products ?? []).Where(x => x.IndexedProduct?.IsActive == true).Select(CreateCatalogInfo));
+            var catalogInfos = (response.Products ?? []).Where(x => x.IndexedProduct?.IsActive == true).Select(CreateCatalogInfo).ToList();
+            await SetIsConfigurableAsync(catalogInfos, cancellationToken);
+
+            result.AddRange(catalogInfos);
         }
 
         return result;
+    }
+
+    protected virtual async Task SetIsConfigurableAsync(IList<PurchasedProductCatalogInfo> catalogInfos, CancellationToken cancellationToken)
+    {
+        if (catalogInfos.Count == 0)
+        {
+            return;
+        }
+
+        var query = AbstractTypeFactory<GetProductConfigurationsQuery>.TryCreateInstance();
+        query.ProductIds = catalogInfos.Select(x => x.ProductId).ToArray();
+
+        var isConfigurable = await _mediator.Send(query, cancellationToken);
+
+        foreach (var catalogInfo in catalogInfos)
+        {
+            catalogInfo.IsConfigurable = isConfigurable.GetValueOrDefault(catalogInfo.ProductId);
+        }
     }
 
     protected virtual LoadProductsQuery CreateLoadProductsQuery(PurchasedProductCatalogContext context, IList<string> productIds)

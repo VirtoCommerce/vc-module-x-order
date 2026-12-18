@@ -18,7 +18,7 @@ public class PurchasedProductOrderType : ExtendableGraphType<PurchasedProductLin
         Field(x => x.OrderId, nullable: false).Description("Order Id");
         Field(x => x.OrderNumber, nullable: false).Description("Order number");
         Field(x => x.OrderDate, nullable: false).Description("Date the order was placed");
-        LocalizedField(x => x.Status, OrderSettings.OrderStatus, localizableSettingService, nullable: true);
+        LocalizedField(x => x.OrderStatus, OrderSettings.OrderStatus, localizableSettingService, nullable: true);
         Field(x => x.IsCancelled, nullable: false).Description("The order or this line was cancelled, so it is not counted in the totals");
         Field(x => x.Quantity, nullable: false).Description("Quantity ordered");
 

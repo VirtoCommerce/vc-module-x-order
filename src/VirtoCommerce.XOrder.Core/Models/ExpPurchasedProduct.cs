@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using VirtoCommerce.CoreModule.Core.Currency;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.Xapi.Core.Models;
 
@@ -42,6 +43,11 @@ public class ExpPurchasedProduct
     /// Null when the product is no longer sold (deleted or inactive) or has no price.
     /// </summary>
     public ProductPrice CurrentPrice { get; set; }
+
+    /// <summary>
+    /// Null when the product has no current price, is configurable, or is priced in another currency than the last order.
+    /// </summary>
+    public Money CurrentListPrice { get; set; }
 
     /// <summary>
     /// Null when the product is no longer sold (deleted or inactive) or its inventory is not tracked.

@@ -53,7 +53,7 @@ public class SearchPurchasedProductsQueryHandler :
     protected virtual double ReorderDueRatio => DefaultReorderDueRatio;
 
     /// <summary>
-    /// Relative difference between the current price and the last price paid from which the price counts as changed.
+    /// Relative difference between the two catalog prices from which the price counts as changed.
     /// </summary>
     protected virtual decimal PriceChangeThreshold => DefaultPriceChangeThreshold;
 
@@ -212,6 +212,21 @@ public class SearchPurchasedProductsQueryHandler :
         product.BrandName = catalogInfo?.BrandName;
         product.AvailableQuantity = catalogInfo?.AvailableQuantity;
         product.CurrentPrice = catalogInfo?.Price;
+        product.CurrentListPrice = catalogInfo is { IsConfigurable: false, Price: not null } ? GetCurrentListPrice(catalogInfo.Price, product.LastLine) : null;
+    }
+
+    /// <summary>
+    /// The same kind of price as the order line's price before discounts, so the two can be compared.
+    /// </summary>
+    protected virtual Money GetCurrentListPrice(ProductPrice currentPrice, PurchasedProductLine lastLine)
+    {
+        // Prices in different currencies cannot be compared.
+        if (currentPrice.Currency?.Code.EqualsIgnoreCase(lastLine.Currency) != true)
+        {
+            return null;
+        }
+
+        return currentPrice.GetTierPrice(lastLine.Quantity).Price;
     }
 
     protected virtual int GetLowStockThreshold(Store store)
@@ -223,7 +238,7 @@ public class SearchPurchasedProductsQueryHandler :
     protected virtual void EvaluateFlags(ExpPurchasedProduct product, SearchPurchasedProductsQuery request, int lowStockThreshold, DateTime now)
     {
         product.IsLowStock = product.AvailableQuantity <= lowStockThreshold;
-        product.IsPriceChanged = product.CurrentPrice != null && IsPriceChanged(product.CurrentPrice, product.LastLine);
+        product.IsPriceChanged = product.CurrentListPrice != null && IsPriceChanged(product.CurrentListPrice, product.LastLine);
 
         if (product.ReorderIntervalDays is { } intervalDays)
         {
@@ -232,27 +247,17 @@ public class SearchPurchasedProductsQueryHandler :
         }
     }
 
-    protected virtual bool IsPriceChanged(ProductPrice currentPrice, PurchasedProductLine lastLine)
+    protected virtual bool IsPriceChanged(Money currentListPrice, PurchasedProductLine lastLine)
     {
-        var paid = lastLine.PlacedPrice;
+        var lastPrice = lastLine.Price;
 
-        // Prices in different currencies cannot be compared, and a free item has no price to change from.
-        if (paid <= 0 || currentPrice.Currency?.Code.EqualsIgnoreCase(lastLine.Currency) != true)
+        // A free item has no price to change from.
+        if (lastPrice <= 0)
         {
             return false;
         }
 
-        return Math.Abs(GetComparablePrice(currentPrice, lastLine.Quantity).Amount - paid) / paid >= PriceChangeThreshold;
-    }
-
-    /// <summary>
-    /// Below the first volume tier the tier price carries no catalog promotions, so the nominal price is used there.
-    /// </summary>
-    protected virtual Money GetComparablePrice(ProductPrice currentPrice, int quantity)
-    {
-        var tierPrice = currentPrice.GetTierPrice(quantity);
-
-        return tierPrice.Quantity > (currentPrice.MinQuantity ?? 1) ? tierPrice.ActualPrice : currentPrice.ActualPrice;
+        return Math.Abs(currentListPrice.InternalAmount - lastPrice) / lastPrice >= PriceChangeThreshold;
     }
 
     protected virtual bool MatchesKeyword(ExpPurchasedProduct product, string keyword)

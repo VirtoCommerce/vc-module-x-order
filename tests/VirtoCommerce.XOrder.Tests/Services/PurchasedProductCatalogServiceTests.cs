@@ -33,6 +33,7 @@ public class PurchasedProductCatalogServiceTests
 
     private readonly Mock<IMediator> _mediatorMock = new();
     private readonly List<ExpProduct> _catalogProducts = [];
+    private readonly HashSet<string> _configurableProductIds = [];
     private PlatformMemoryCache _platformMemoryCache = CreatePlatformMemoryCache(cacheEnabled: true);
 
     public PurchasedProductCatalogServiceTests()
@@ -41,6 +42,11 @@ public class PurchasedProductCatalogServiceTests
             .Setup(x => x.Send(It.IsAny<LoadProductsQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((LoadProductsQuery query, CancellationToken _) =>
                 new LoadProductResponse(_catalogProducts.Where(x => query.ObjectIds.Contains(x.Id)).ToList()));
+
+        _mediatorMock
+            .Setup(x => x.Send(It.IsAny<GetProductConfigurationsQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((GetProductConfigurationsQuery query, CancellationToken _) =>
+                query.ProductIds.ToDictionary(x => x, _configurableProductIds.Contains));
     }
 
     [Fact]
@@ -55,6 +61,18 @@ public class PurchasedProductCatalogServiceTests
         catalogInfo.Price.ActualPrice.Amount.Should().Be(10m);
         catalogInfo.BrandName.Should().Be("Acme");
         catalogInfo.AvailableQuantity.Should().Be(1000);
+    }
+
+    [Fact]
+    public async Task GetCatalogInfosAsync_MarksConfigurableProducts()
+    {
+        AddCatalogProduct("p1", price: 10m);
+        AddCatalogProduct("p2", price: 10m);
+        _configurableProductIds.Add("p2");
+
+        var catalogInfos = await GetCatalogInfosAsync(CreateContext(), ["p1", "p2"]);
+
+        catalogInfos.Select(x => (x.ProductId, x.IsConfigurable)).Should().BeEquivalentTo([("p1", false), ("p2", true)]);
     }
 
     [Fact]

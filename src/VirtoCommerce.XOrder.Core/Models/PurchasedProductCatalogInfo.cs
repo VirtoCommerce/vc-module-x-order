@@ -16,4 +16,5 @@ public class PurchasedProductCatalogInfo
     public long? AvailableQuantity { get; set; }
 
     public ProductPrice Price { get; set; }
+    public bool IsConfigurable { get; set; }
 }

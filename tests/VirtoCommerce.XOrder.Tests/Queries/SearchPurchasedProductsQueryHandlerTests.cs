@@ -53,6 +53,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     private readonly List<PurchasedProductSummary> _summaries = [];
     private readonly List<PurchasedProductLine> _lines = [];
     private readonly List<ExpProduct> _catalogProducts = [];
+    private readonly HashSet<string> _configurableProductIds = [];
     private PurchasedProductHistoryRequest _criteria;
 
     public SearchPurchasedProductsQueryHandlerTests()
@@ -70,6 +71,11 @@ public class SearchPurchasedProductsQueryHandlerTests
             .Setup(x => x.Send(It.IsAny<LoadProductsQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((LoadProductsQuery query, CancellationToken _) =>
                 new LoadProductResponse(_catalogProducts.Where(x => query.ObjectIds.Contains(x.Id)).ToList()));
+
+        _mediatorMock
+            .Setup(x => x.Send(It.IsAny<GetProductConfigurationsQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((GetProductConfigurationsQuery query, CancellationToken _) =>
+                query.ProductIds.ToDictionary(x => x, _configurableProductIds.Contains));
 
         SetLowStockThreshold(50);
     }
@@ -152,7 +158,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     [Fact]
-    public async Task Handle_PriceInAnotherCurrency_IsNotComparedWithThePricePaid()
+    public async Task Handle_PriceInAnotherCurrency_IsNotComparedWithTheLastPrice()
     {
         AddProduct("p1", daysAgo: 3, price: 10m, currency: "EUR");
         AddCatalogProduct("p1", price: 20m);
@@ -161,6 +167,7 @@ public class SearchPurchasedProductsQueryHandlerTests
 
         var product = response.Results.Single();
         product.CurrentPrice.ActualPrice.Amount.Should().Be(20m);
+        product.CurrentListPrice.Should().BeNull();
         product.IsPriceChanged.Should().BeFalse();
     }
 
@@ -168,14 +175,46 @@ public class SearchPurchasedProductsQueryHandlerTests
     [InlineData(100, "8", false)]
     [InlineData(100, "10", true)]
     [InlineData(1, "10", false)]
-    public async Task Handle_PriceChanged_ComparesWithTheTierOfTheLastQuantity(int quantity, string pricePaid, bool expectedChanged)
+    public async Task Handle_PriceChanged_ComparesWithTheTierOfTheLastQuantity(int quantity, string lastPrice, bool expectedChanged)
     {
-        AddProduct("p1", daysAgo: 3, quantity, decimal.Parse(pricePaid, CultureInfo.InvariantCulture));
+        AddProduct("p1", daysAgo: 3, quantity, decimal.Parse(lastPrice, CultureInfo.InvariantCulture));
         AddCatalogProduct("p1", price: 10m, tierPrices: [(1, 10m), (100, 8m)]);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
-        response.Results.Single().IsPriceChanged.Should().Be(expectedChanged);
+        var product = response.Results.Single();
+        product.CurrentListPrice.Amount.Should().Be(quantity >= 100 ? 8m : 10m);
+        product.IsPriceChanged.Should().Be(expectedChanged);
+    }
+
+    [Fact]
+    public async Task Handle_LineDiscountAndCatalogPromotion_DoNotChangeThePrice()
+    {
+        var summary = AddProduct("p1", daysAgo: 3, price: 10m);
+        summary.LastLine.PlacedPrice = 8.5m;
+        AddCatalogProduct("p1", price: 10m);
+        _catalogProducts.Single().AllPrices.Single().DiscountAmount = new Money(2m, Usd);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        var product = response.Results.Single();
+        product.CurrentListPrice.Amount.Should().Be(10m);
+        product.IsPriceChanged.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Handle_ConfigurableProduct_HasNoPriceChange()
+    {
+        AddProduct("p1", daysAgo: 3, price: 10m);
+        AddCatalogProduct("p1", price: 20m);
+        _configurableProductIds.Add("p1");
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        var product = response.Results.Single();
+        product.CurrentPrice.Should().NotBeNull();
+        product.CurrentListPrice.Should().BeNull();
+        product.IsPriceChanged.Should().BeFalse();
     }
 
     [Theory]
@@ -516,12 +555,14 @@ public class SearchPurchasedProductsQueryHandlerTests
             OrderId = $"o-{orderNumber}",
             OrderNumber = orderNumber,
             OrderDate = OrderDate(daysAgo),
-            Status = isCancelled ? "Cancelled" : "Completed",
+            OrderStatus = isCancelled ? "Cancelled" : "Completed",
             IsCancelled = isCancelled,
             ProductId = productId,
             Name = name ?? productId,
             Sku = sku ?? productId,
             Quantity = quantity,
+            Price = price,
+            PriceWithTax = price,
             PlacedPrice = price,
             PlacedPriceWithTax = price,
             Currency = currency,
@@ -556,7 +597,7 @@ public class SearchPurchasedProductsQueryHandlerTests
                 new ProductPrice(Usd)
                 {
                     ListPrice = listPrice,
-                    TierPrices = tierPrices?.Select(x => new TierPrice(listPrice, new Money(x.Price, Usd), x.Quantity)).ToList() ?? [],
+                    TierPrices = tierPrices?.Select(x => new TierPrice(new Money(x.Price, Usd), x.Quantity)).ToList() ?? [],
                 },
             ],
             AllInventories = [new InventoryInfo { InStockQuantity = inStock }],

@@ -40,6 +40,14 @@ public class PurchasedProductType : ExtendableGraphType<ExpPurchasedProduct>
             .Description("Unit price paid with tax in the last order, after the line discount")
             .Resolve(context => context.Source.LastLine.PlacedPriceWithTax.ToMoney(context.GetCurrencyByCode(context.Source.LastLine.Currency)));
 
+        Field<NonNullGraphType<MoneyType>>("lastListPrice")
+            .Description("Catalog price before discounts, at the last ordered quantity, as of the last order")
+            .Resolve(context => context.Source.LastLine.Price.ToMoney(context.GetCurrencyByCode(context.Source.LastLine.Currency)));
+
+        Field<MoneyType>("currentListPrice")
+            .Description("Catalog price before discounts, at the last ordered quantity, now; null when the product is no longer sold, has no price, is configurable or is priced in another currency than the last order")
+            .Resolve(context => context.Source.CurrentListPrice);
+
         ExtendableField<PriceType>("currentPrice",
             "Price of the product now; null when the product is no longer sold (deleted or inactive) or has no price",
             resolve: context => context.Source.CurrentPrice);
@@ -50,7 +58,7 @@ public class PurchasedProductType : ExtendableGraphType<ExpPurchasedProduct>
             .Description("Average days between orders of the product")
             .Resolve(context => context.Source.ReorderIntervalDays is { } days ? Math.Max(1, (int)Math.Round(days, MidpointRounding.AwayFromZero)) : null);
         Field(x => x.IsReorderDue, nullable: false).Description("The usual time between orders of the product has (almost) passed since the last one");
-        Field(x => x.IsPriceChanged, nullable: false).Description("The current price for the quantity of the last order line differs from the price paid for it");
+        Field(x => x.IsPriceChanged, nullable: false).Description("The catalog price before discounts, at the last ordered quantity, changed since the last order: currentListPrice differs from lastListPrice. False when currentListPrice is null");
         Field(x => x.IsLowStock, nullable: false).Description("Stock is at or below the store's low stock threshold");
 
         ExtendableField<NonNullGraphType<ListGraphType<NonNullGraphType<PurchasedProductOrderType>>>>("orders",
