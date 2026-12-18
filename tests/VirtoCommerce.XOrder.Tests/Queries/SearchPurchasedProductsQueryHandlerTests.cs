@@ -18,7 +18,6 @@ using VirtoCommerce.InventoryModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.Platform.Caching;
-using VirtoCommerce.Platform.Core.Caching;
 using VirtoCommerce.Platform.Core.Settings;
 using VirtoCommerce.StoreModule.Core.Model;
 using VirtoCommerce.StoreModule.Core.Services;
@@ -384,6 +383,19 @@ public class SearchPurchasedProductsQueryHandlerTests
 
         response.Results.Should().ContainSingle().Which.Lines.Should().BeEmpty();
         _historyServiceMock.Verify(x => x.GetLinesAsync(It.IsAny<PurchasedProductHistoryRequest>(), It.IsAny<IList<string>>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Handle_LoadsTheCatalogForTheStoreBuyerOrganizationAndCulture()
+    {
+        AddProduct("p1", daysAgo: 10);
+        AddCatalogProduct("p1", price: 10m);
+
+        await SearchAsync(new SearchCustomerPurchasedProductsQuery { UserId = "buyer", OrganizationId = "org", CultureName = "de-DE" });
+
+        _mediatorMock.Verify(x => x.Send(
+            It.Is<LoadProductsQuery>(query => query.StoreId == StoreId && query.UserId == "buyer" && query.OrganizationId == "org" && query.CultureName == "de-DE"),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

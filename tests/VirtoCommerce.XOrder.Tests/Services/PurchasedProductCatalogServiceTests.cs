@@ -92,22 +92,36 @@ public class PurchasedProductCatalogServiceTests
     }
 
     [Theory]
-    [InlineData("another-user", null, null, null)]
-    [InlineData(null, "another-organization", null, null)]
-    [InlineData(null, null, "EUR", null)]
-    [InlineData(null, null, null, "de-DE")]
-    public async Task GetCatalogInfosAsync_AnotherUserOrganizationCurrencyOrCulture_LoadsTheCatalogAgain(string userId, string organizationId, string currencyCode, string cultureName)
+    [InlineData("another-store", null, null, null, null)]
+    [InlineData(null, "another-user", null, null, null)]
+    [InlineData(null, null, "another-organization", null, null)]
+    [InlineData(null, null, null, "EUR", null)]
+    [InlineData(null, null, null, null, "de-DE")]
+    public async Task GetCatalogInfosAsync_AnotherStoreUserOrganizationCurrencyOrCulture_LoadsTheCatalogAgain(string storeId, string userId, string organizationId, string currencyCode, string cultureName)
     {
         AddCatalogProduct("p1", price: 10m);
 
         await GetCatalogInfosAsync(CreateContext(), ["p1"]);
 
         var context = CreateContext();
+        context.StoreId = storeId ?? context.StoreId;
         context.UserId = userId ?? context.UserId;
         context.OrganizationId = organizationId ?? context.OrganizationId;
         context.CurrencyCode = currencyCode ?? context.CurrencyCode;
         context.CultureName = cultureName ?? context.CultureName;
         await GetCatalogInfosAsync(context, ["p1"]);
+
+        VerifyCatalogLoads(Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task GetCatalogInfosAsync_AnotherProductSet_LoadsTheCatalogAgain()
+    {
+        AddCatalogProduct("p1", price: 10m);
+        AddCatalogProduct("p2", price: 20m);
+
+        await GetCatalogInfosAsync(CreateContext(), ["p1"]);
+        await GetCatalogInfosAsync(CreateContext(), ["p1", "p2"]);
 
         VerifyCatalogLoads(Times.Exactly(2));
     }
