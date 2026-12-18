@@ -180,12 +180,14 @@ public class SearchPurchasedProductsQueryHandler :
     /// </summary>
     protected virtual int? GetReorderIntervalDays(PurchasedProductSummary summary)
     {
-        if (summary.OrderDaysCount < 2)
+        var gapsCount = summary.OrderDaysCount - 1;
+
+        if (gapsCount < 1)
         {
             return null;
         }
 
-        var averageDays = (summary.LastLine.OrderDate.Date - summary.FirstOrderDate.Date).TotalDays / (summary.OrderDaysCount - 1);
+        var averageDays = (summary.LastLine.OrderDate.Date - summary.FirstOrderDate.Date).TotalDays / gapsCount;
 
         return Math.Max(1, (int)Math.Round(averageDays, MidpointRounding.AwayFromZero));
     }
