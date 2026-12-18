@@ -70,14 +70,14 @@ namespace VirtoCommerce.XOrder.Data.Queries
             };
         }
 
-        protected virtual IList<string> GetKeywordWords(string searchPhrase)
+        protected virtual IList<string> GetKeywordWords(CustomerOrderIndexedSearchCriteria criteria)
         {
-            if (string.IsNullOrWhiteSpace(searchPhrase))
+            if (string.IsNullOrWhiteSpace(criteria.Keyword))
             {
                 return [];
             }
 
-            var keyword = _searchPhraseParser.Parse(searchPhrase)?.Keyword;
+            var keyword = _searchPhraseParser.Parse(criteria.Keyword)?.Keyword;
 
             return keyword?
                 .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -86,7 +86,7 @@ namespace VirtoCommerce.XOrder.Data.Queries
 
         protected virtual void SetMatchedLineItems(IList<CustomerOrderAggregate> aggregates, CustomerOrderIndexedSearchCriteria criteria)
         {
-            var keywordWords = GetKeywordWords(criteria.Keyword);
+            var keywordWords = GetKeywordWords(criteria);
 
             if (keywordWords.Count == 0)
             {
