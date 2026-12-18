@@ -15,6 +15,7 @@ using VirtoCommerce.CatalogModule.Core.Model;
 using VirtoCommerce.CoreModule.Core.Common;
 using VirtoCommerce.CoreModule.Core.Currency;
 using VirtoCommerce.InventoryModule.Core.Model;
+using VirtoCommerce.MarketingModule.Core.Model.Promotions;
 using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.Platform.Caching;
@@ -30,6 +31,7 @@ using VirtoCommerce.XOrder.Core.Queries;
 using VirtoCommerce.XOrder.Data.Queries;
 using Xunit;
 using Price = VirtoCommerce.PricingModule.Core.Model.Price;
+using PricelistAssignment = VirtoCommerce.PricingModule.Core.Model.PricelistAssignment;
 using XOrderSettings = VirtoCommerce.XOrder.Core.ModuleConstants.Settings.General;
 
 namespace VirtoCommerce.XOrder.Tests.Queries;
@@ -46,10 +48,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     private readonly Mock<IMediator> _mediatorMock = new();
     private readonly Mock<IStoreService> _storeServiceMock = new();
     private readonly TimeProvider _timeProvider = Mock.Of<TimeProvider>(x => x.GetUtcNow() == new DateTimeOffset(Now));
-    private readonly PlatformMemoryCache _platformMemoryCache = new(
-        new MemoryCache(new MemoryCacheOptions()),
-        Options.Create(new CachingOptions { CacheEnabled = true }),
-        Mock.Of<ILogger<PlatformMemoryCache>>());
+    private PlatformMemoryCache _platformMemoryCache = CreatePlatformMemoryCache(cacheEnabled: true);
 
     private readonly List<PurchasedProductLine> _lines = [];
     private readonly List<ExpProduct> _catalogProducts = [];
@@ -209,6 +208,27 @@ public class SearchPurchasedProductsQueryHandlerTests
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
         response.Results.Single().IsPriceChanged.Should().Be(expectedChanged);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Handle_TwoLinesInTheLastOrder_ComparesThePriceOfTheLargerOne(bool largerLineFirst)
+    {
+        (int Quantity, decimal Price)[] lines = [(100, 8m), (10, 10m)];
+
+        foreach (var (quantity, price) in largerLineFirst ? lines : lines.Reverse())
+        {
+            AddLine("o1", "1", daysAgo: 3, "p1", quantity, price);
+        }
+
+        AddCatalogProduct("p1", price: 10m, tierPrices: [(1, 10m), (100, 8m)]);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        var product = response.Results.Single();
+        product.LastLine.Quantity.Should().Be(100);
+        product.IsPriceChanged.Should().BeFalse();
     }
 
     [Theory]
@@ -389,31 +409,81 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     [Theory]
-    [InlineData("another-user", null, null)]
-    [InlineData(null, "EUR", null)]
-    [InlineData(null, null, "de-DE")]
-    public async Task Handle_AnotherUserCurrencyOrCulture_LoadsTheCatalogAgain(string userId, string currencyCode, string cultureName)
+    [InlineData("another-user", null, null, null)]
+    [InlineData(null, "another-organization", null, null)]
+    [InlineData(null, null, "EUR", null)]
+    [InlineData(null, null, null, "de-DE")]
+    public async Task Handle_AnotherUserOrganizationCurrencyOrCulture_LoadsTheCatalogAgain(string userId, string organizationId, string currencyCode, string cultureName)
     {
         AddLine("o1", "1", 10, "p1", 1, 10m);
         AddCatalogProduct("p1", 10m);
 
         await SearchAsync(new SearchCustomerPurchasedProductsQuery());
-        await SearchAsync(new SearchCustomerPurchasedProductsQuery { UserId = userId, CurrencyCode = currencyCode, CultureName = cultureName });
+        await SearchAsync(new SearchCustomerPurchasedProductsQuery { UserId = userId, OrganizationId = organizationId, CurrencyCode = currencyCode, CultureName = cultureName });
+
+        VerifyCatalogLoads(Times.Exactly(2));
+    }
+
+    [Theory]
+    [InlineData(nameof(Price))]
+    [InlineData(nameof(PricelistAssignment))]
+    [InlineData(nameof(Promotion))]
+    public async Task Handle_PricesOrPromotionsChanged_LoadsTheCatalogAgain(string changed)
+    {
+        AddLine("o1", "1", 10, "p1", 1, 10m);
+        AddCatalogProduct("p1", 10m);
+
+        await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        Action expireRegion = changed switch
+        {
+            nameof(Price) => GenericCachingRegion<Price>.ExpireRegion,
+            nameof(PricelistAssignment) => GenericCachingRegion<PricelistAssignment>.ExpireRegion,
+            _ => GenericSearchCachingRegion<Promotion>.ExpireRegion,
+        };
+        expireRegion();
+
+        await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
         VerifyCatalogLoads(Times.Exactly(2));
     }
 
     [Fact]
-    public async Task Handle_PricesChanged_LoadsTheCatalogAgain()
+    public async Task Handle_CachingDisabled_LoadsTheCatalogEveryTime()
+    {
+        _platformMemoryCache = CreatePlatformMemoryCache(cacheEnabled: false);
+        AddLine("o1", "1", 10, "p1", 1, 10m);
+        AddCatalogProduct("p1", 10m);
+
+        await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+        await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        VerifyCatalogLoads(Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task Handle_NoCurrency_LoadsThePricesInTheStoreCurrency()
     {
         AddLine("o1", "1", 10, "p1", 1, 10m);
         AddCatalogProduct("p1", 10m);
 
         await SearchAsync(new SearchCustomerPurchasedProductsQuery());
-        GenericCachingRegion<Price>.ExpireRegion();
-        await SearchAsync(new SearchCustomerPurchasedProductsQuery());
 
-        VerifyCatalogLoads(Times.Exactly(2));
+        _mediatorMock.Verify(x => x.Send(It.Is<LoadProductsQuery>(query => query.CurrencyCode == Usd.Code), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Handle_IncludeFieldsOverridden_StillLoadsThePriceAndTheActiveFlag()
+    {
+        AddLine("o1", "1", 10, "p1", 1, 10m);
+        AddCatalogProduct("p1", 10m);
+        var handler = new PropertiesOnlyQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object, _timeProvider, _platformMemoryCache);
+
+        await handler.Handle(new SearchCustomerPurchasedProductsQuery { StoreId = StoreId, UserId = UserId, Take = 20 }, CancellationToken.None);
+
+        _mediatorMock.Verify(x => x.Send(
+            It.Is<LoadProductsQuery>(query => query.IncludeFields.SequenceEqual(new[] { "price", "availabilityData.isActive", "properties" })),
+            It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -458,7 +528,6 @@ public class SearchPurchasedProductsQueryHandlerTests
     {
         query.StoreId = StoreId;
         query.UserId ??= UserId;
-        query.CurrencyCode ??= Usd.Code;
         query.Take = query.Take == 0 ? 20 : query.Take;
 
         var handler = new SearchPurchasedProductsQueryHandler(_lineServiceMock.Object, _mediatorMock.Object, _storeServiceMock.Object, _timeProvider, _platformMemoryCache);
@@ -471,6 +540,14 @@ public class SearchPurchasedProductsQueryHandlerTests
         };
     }
 
+    private static PlatformMemoryCache CreatePlatformMemoryCache(bool cacheEnabled)
+    {
+        return new PlatformMemoryCache(
+            new MemoryCache(new MemoryCacheOptions()),
+            Options.Create(new CachingOptions { CacheEnabled = cacheEnabled }),
+            Mock.Of<ILogger<PlatformMemoryCache>>());
+    }
+
     private void VerifyCatalogLoads(Times times)
     {
         _mediatorMock.Verify(x => x.Send(It.IsAny<LoadProductsQuery>(), It.IsAny<CancellationToken>()), times);
@@ -481,6 +558,7 @@ public class SearchPurchasedProductsQueryHandlerTests
         var store = new Store
         {
             Id = StoreId,
+            DefaultCurrency = Usd.Code,
             Settings = [new ObjectSettingEntry(XOrderSettings.PurchasedProductsLowStockThreshold) { Value = threshold }],
         };
 
@@ -537,5 +615,16 @@ public class SearchPurchasedProductsQueryHandlerTests
             ],
             AllInventories = [new InventoryInfo { InStockQuantity = inStock }],
         });
+    }
+
+    private sealed class PropertiesOnlyQueryHandler(
+        IPurchasedProductLineService purchasedProductLineService,
+        IMediator mediator,
+        IStoreService storeService,
+        TimeProvider timeProvider,
+        IPlatformMemoryCache platformMemoryCache)
+        : SearchPurchasedProductsQueryHandler(purchasedProductLineService, mediator, storeService, timeProvider, platformMemoryCache)
+    {
+        protected override IList<string> ProductIncludeFields => ["properties"];
     }
 }

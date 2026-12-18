@@ -6,7 +6,7 @@ namespace VirtoCommerce.XOrder.Core.Queries;
 public class SearchCustomerPurchasedProductsQuery : SearchPurchasedProductsQuery
 {
     /// <summary>
-    /// Set by the authorization handler to the signed-in user, never taken from the request.
+    /// The signed-in user; never taken from the request.
     /// </summary>
     public string CustomerId { get; set; }
 }

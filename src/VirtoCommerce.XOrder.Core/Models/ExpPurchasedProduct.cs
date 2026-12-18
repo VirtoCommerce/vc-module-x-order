@@ -8,7 +8,7 @@ namespace VirtoCommerce.XOrder.Core.Models;
 
 /// <summary>
 /// A product the buyer has bought, aggregated across the orders in their scope.
-/// Counts, totals and "last" values come from orders that were not cancelled.
+/// Counts, totals and "last" values come from orders and lines that were not cancelled.
 /// </summary>
 public class ExpPurchasedProduct
 {
@@ -41,17 +41,17 @@ public class ExpPurchasedProduct
     public bool IsLowStock { get; set; }
 
     /// <summary>
-    /// The product as the catalog serves it now (current price and stock); null when it is no longer in the catalog.
+    /// The product as the catalog serves it now (current price and stock); null when it is no longer sold (deleted or inactive).
     /// </summary>
     public ExpProduct Product { get; set; }
 
     /// <summary>
-    /// The price the buyer would pay now; null when the catalog has no price for it.
+    /// The price the buyer would pay now; null when the product is no longer sold (deleted or inactive) or has no price.
     /// </summary>
     public ProductPrice CurrentPrice { get; set; }
 
     /// <summary>
-    /// Units available to order now; null when the product is not in the catalog or its inventory is not tracked.
+    /// Units available to order now; null when the product is no longer sold (deleted or inactive) or its inventory is not tracked.
     /// </summary>
     public long? AvailableQuantity { get; set; }
 
