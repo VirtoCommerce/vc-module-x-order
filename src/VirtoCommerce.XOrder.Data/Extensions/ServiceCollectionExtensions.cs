@@ -2,6 +2,7 @@ using System;
 using GraphQL.DI;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using VirtoCommerce.FileExperienceApi.Core.Authorization;
 using VirtoCommerce.Xapi.Core.Infrastructure;
 using VirtoCommerce.Xapi.Core.Pipelines;
@@ -22,6 +23,7 @@ namespace VirtoCommerce.XOrder.Data.Extensions
         public static IServiceCollection AddXOrder(this IServiceCollection services, IGraphQLBuilder graphQLBuilder)
         {
             services.AddSingleton<ScopedSchemaFactory<DataAssemblyMarker>>();
+            services.TryAddSingleton(TimeProvider.System);
 
             services.AddSingleton<IXOrderMapper, XOrderMapper>();
             services.AddTransient<ICustomerOrderAggregateRepository, CustomerOrderAggregateRepository>();
@@ -56,6 +58,7 @@ namespace VirtoCommerce.XOrder.Data.Extensions
             services.AddPipeline<ExternalOrderProducts>();
 
             services.AddScoped<IOrderProductResolver, OrderProductResolver>();
+            services.AddTransient<IPurchasedProductCatalogService, PurchasedProductCatalogService>();
 
             return services;
         }
