@@ -5,7 +5,7 @@ using GraphQL.Types;
 namespace VirtoCommerce.XOrder.Core.Queries;
 
 /// <summary>
-/// Products from every order of an organization the signed-in user belongs to: the scope of the "organizationOrders" query.
+/// The same scope as the organization's order list: every order of an organization the signed-in user belongs to.
 /// </summary>
 public class SearchOrganizationPurchasedProductsQuery : SearchPurchasedProductsQuery
 {

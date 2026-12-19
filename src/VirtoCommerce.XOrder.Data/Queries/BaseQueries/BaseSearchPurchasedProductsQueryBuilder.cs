@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Threading.Tasks;
 using GraphQL;
 using GraphQL.Types;
@@ -56,6 +57,8 @@ public abstract class BaseSearchPurchasedProductsQueryBuilder<TQuery> : QueryBui
     protected override async Task BeforeMediatorSend(IResolveFieldContext<object> context, TQuery request)
     {
         await Authorize(context, request, new CanAccessOrderAuthorizationRequirement());
+
+        request.IncludeFields = context.SubFields?.Values.GetAllNodesPaths(context).ToArray() ?? [];
 
         context.CopyArgumentsToUserContext();
         var allCurrencies = await _currencyService.GetAllCurrenciesAsync();

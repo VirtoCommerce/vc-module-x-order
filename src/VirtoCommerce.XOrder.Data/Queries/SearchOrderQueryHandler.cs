@@ -70,14 +70,14 @@ namespace VirtoCommerce.XOrder.Data.Queries
             };
         }
 
-        protected virtual IList<string> GetKeywordWords(string searchPhrase)
+        protected virtual IList<string> GetKeywordWords(CustomerOrderIndexedSearchCriteria criteria)
         {
-            if (string.IsNullOrWhiteSpace(searchPhrase))
+            if (string.IsNullOrWhiteSpace(criteria.Keyword))
             {
                 return [];
             }
 
-            var keyword = _searchPhraseParser.Parse(searchPhrase)?.Keyword;
+            var keyword = _searchPhraseParser.Parse(criteria.Keyword)?.Keyword;
 
             return keyword?
                 .Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -86,7 +86,7 @@ namespace VirtoCommerce.XOrder.Data.Queries
 
         protected virtual void SetMatchedLineItems(IList<CustomerOrderAggregate> aggregates, CustomerOrderIndexedSearchCriteria criteria)
         {
-            var keywordWords = GetKeywordWords(criteria.Keyword);
+            var keywordWords = GetKeywordWords(criteria);
 
             if (keywordWords.Count == 0)
             {
@@ -96,19 +96,19 @@ namespace VirtoCommerce.XOrder.Data.Queries
             foreach (var aggregate in aggregates)
             {
                 var lineItems = aggregate.Order.Items ?? [];
-                var matchedLineItems = lineItems.Where(x => keywordWords.All(word => IsLineItemMatched(x, word))).ToList();
+                var matchedLineItems = lineItems.Where(x => keywordWords.All(word => IsLineItemMatched(x, word, criteria))).ToList();
 
                 // The index also finds an order whose words are spread over several lines
                 if (matchedLineItems.Count == 0)
                 {
-                    matchedLineItems = lineItems.Where(x => keywordWords.Any(word => IsLineItemMatched(x, word))).ToList();
+                    matchedLineItems = lineItems.Where(x => keywordWords.Any(word => IsLineItemMatched(x, word, criteria))).ToList();
                 }
 
                 aggregate.MatchedLineItemIds = matchedLineItems.Select(x => x.Id).ToList();
             }
         }
 
-        protected virtual bool IsLineItemMatched(LineItem lineItem, string keywordWord)
+        protected virtual bool IsLineItemMatched(LineItem lineItem, string keywordWord, CustomerOrderIndexedSearchCriteria criteria)
         {
             return lineItem.Name?.Contains(keywordWord, StringComparison.OrdinalIgnoreCase) == true ||
                 lineItem.Sku?.Contains(keywordWord, StringComparison.OrdinalIgnoreCase) == true;

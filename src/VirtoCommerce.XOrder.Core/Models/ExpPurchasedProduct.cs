@@ -1,13 +1,13 @@
 using System;
 using System.Collections.Generic;
+using VirtoCommerce.CoreModule.Core.Currency;
+using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.Xapi.Core.Models;
-using VirtoCommerce.XCatalog.Core.Models;
 
 namespace VirtoCommerce.XOrder.Core.Models;
 
 /// <summary>
-/// A product the buyer has bought, aggregated across the orders in their scope.
-/// Counts, totals and "last" values come from orders that were not cancelled.
+/// Counts, totals and "last" values come from orders and lines that were not cancelled.
 /// </summary>
 public class ExpPurchasedProduct
 {
@@ -26,36 +26,36 @@ public class ExpPurchasedProduct
     public PurchasedProductLine LastLine { get; set; }
 
     /// <summary>
-    /// Units in the last order with the product.
+    /// Summed over every line of the last order, not only the last line.
     /// </summary>
     public int LastQuantity { get; set; }
 
     /// <summary>
-    /// Average number of days between the orders of this product; null until it was ordered at least twice on different days.
+    /// Null until the product was ordered on at least two different days.
     /// </summary>
-    public int? ReorderIntervalDays { get; set; }
+    public double? ReorderIntervalDays { get; set; }
 
     public bool IsReorderDue { get; set; }
     public bool IsPriceChanged { get; set; }
     public bool IsLowStock { get; set; }
 
     /// <summary>
-    /// The product as the catalog serves it now (current price and stock); null when it is no longer in the catalog.
-    /// </summary>
-    public ExpProduct Product { get; set; }
-
-    /// <summary>
-    /// The price the buyer would pay now; null when the catalog has no price for it.
+    /// Null when the product is no longer sold (deleted or inactive) or has no price.
     /// </summary>
     public ProductPrice CurrentPrice { get; set; }
 
     /// <summary>
-    /// Units available to order now; null when the product is not in the catalog or its inventory is not tracked.
+    /// Null when the product is no longer sold, has no price, is configurable, or is priced in another currency than the last order.
+    /// </summary>
+    public Money CurrentListPrice { get; set; }
+
+    /// <summary>
+    /// Null when the product is no longer sold (deleted or inactive) or its inventory is not tracked.
     /// </summary>
     public long? AvailableQuantity { get; set; }
 
     /// <summary>
-    /// Every order line with this product, cancelled ones included, newest first.
+    /// Cancelled lines included, newest first. Loaded only when the query asks for the orders.
     /// </summary>
     public IList<PurchasedProductLine> Lines { get; set; } = [];
 }

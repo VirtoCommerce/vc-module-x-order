@@ -1,13 +1,20 @@
+using System;
 using System.Collections.Generic;
 using GraphQL;
 using GraphQL.Types;
 using VirtoCommerce.Xapi.Core.BaseQueries;
 using VirtoCommerce.Xapi.Core.Extensions;
+using VirtoCommerce.Xapi.Core.Index;
 
 namespace VirtoCommerce.XOrder.Core.Queries;
 
-public class SearchPurchasedProductsQuery : SearchQuery<SearchPurchasedProductsResponse>
+public class SearchPurchasedProductsQuery : SearchQuery<SearchPurchasedProductsResponse>, IHasIncludeFields
 {
+    /// <summary>
+    /// The largest page a caller can request.
+    /// </summary>
+    public const int MaxPageSize = 100;
+
     public string StoreId { get; set; }
     public string UserId { get; set; }
     public string OrganizationId { get; set; }
@@ -16,6 +23,7 @@ public class SearchPurchasedProductsQuery : SearchQuery<SearchPurchasedProductsR
     public string QuickFilter { get; set; }
     public IList<string> ProductIds { get; set; } = [];
     public IList<string> OrderStatuses { get; set; } = [];
+    public IList<string> IncludeFields { get; set; } = [];
 
     public override IEnumerable<QueryArgument> GetArguments()
     {
@@ -33,6 +41,7 @@ public class SearchPurchasedProductsQuery : SearchQuery<SearchPurchasedProductsR
     {
         base.Map(context);
 
+        Take = Math.Clamp(Take, 0, MaxPageSize);
         StoreId = context.GetArgument<string>(nameof(StoreId));
         CurrencyCode = context.GetArgument<string>(nameof(CurrencyCode));
         CultureName = context.GetArgument<string>(nameof(CultureName));
