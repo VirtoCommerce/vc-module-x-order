@@ -8,7 +8,7 @@
   <dependencies>
     <dependency id="VirtoCommerce.Customer" version="3.1028.0" />
     <dependency id="VirtoCommerce.FileExperienceApi" version="3.1009.0" />
-    <dependency id="VirtoCommerce.Orders" version="3.1028.0-alpha.1492-vcst-7321-purchased-product-lines" />
+    <dependency id="VirtoCommerce.Orders" version="3.1028.0-alpha.1495-vcst-7362-purchased-product-order-statuses" />
     <dependency id="VirtoCommerce.Payment" version="3.1010.0" />
     <dependency id="VirtoCommerce.Pricing" version="3.1008.0" />
     <dependency id="VirtoCommerce.Xapi" version="3.1031.0" />
