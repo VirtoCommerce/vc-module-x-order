@@ -19,9 +19,11 @@ using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.Platform.Caching;
 using VirtoCommerce.Platform.Core.Settings;
+using VirtoCommerce.PricingModule.Core.Services;
 using VirtoCommerce.StoreModule.Core.Model;
 using VirtoCommerce.StoreModule.Core.Services;
 using VirtoCommerce.Xapi.Core.Models;
+using VirtoCommerce.Xapi.Core.Pipelines;
 using VirtoCommerce.XCatalog.Core.Models;
 using VirtoCommerce.XCatalog.Core.Queries;
 using VirtoCommerce.XOrder.Core.Models;
@@ -29,6 +31,8 @@ using VirtoCommerce.XOrder.Core.Queries;
 using VirtoCommerce.XOrder.Data.Queries;
 using VirtoCommerce.XOrder.Data.Services;
 using Xunit;
+using Price = VirtoCommerce.PricingModule.Core.Model.Price;
+using PriceEvaluationContext = VirtoCommerce.PricingModule.Core.Model.PriceEvaluationContext;
 using XOrderSettings = VirtoCommerce.XOrder.Core.ModuleConstants.Settings.General;
 
 namespace VirtoCommerce.XOrder.Tests.Queries;
@@ -44,6 +48,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     private readonly Mock<IPurchasedProductHistoryService> _historyServiceMock = new();
     private readonly Mock<IMediator> _mediatorMock = new();
     private readonly Mock<IStoreService> _storeServiceMock = new();
+    private readonly Mock<IPricingEvaluatorService> _pricingEvaluatorServiceMock = new();
     private readonly TimeProvider _timeProvider = Mock.Of<TimeProvider>(x => x.GetUtcNow() == new DateTimeOffset(Now));
     private readonly PlatformMemoryCache _platformMemoryCache = new(
         new MemoryCache(new MemoryCacheOptions()),
@@ -53,6 +58,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     private readonly List<PurchasedProductSummary> _summaries = [];
     private readonly List<PurchasedProductLine> _lines = [];
     private readonly List<ExpProduct> _catalogProducts = [];
+    private readonly List<Price> _prices = [];
     private readonly HashSet<string> _configurableProductIds = [];
     private PurchasedProductHistoryRequest _criteria;
 
@@ -76,6 +82,10 @@ public class SearchPurchasedProductsQueryHandlerTests
             .Setup(x => x.Send(It.IsAny<GetProductConfigurationsQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((GetProductConfigurationsQuery query, CancellationToken _) =>
                 query.ProductIds.ToDictionary(x => x, _configurableProductIds.Contains));
+
+        _pricingEvaluatorServiceMock
+            .Setup(x => x.EvaluateProductPricesAsync(It.IsAny<PriceEvaluationContext>()))
+            .ReturnsAsync((PriceEvaluationContext context) => _prices.Where(x => context.ProductIds.Contains(x.ProductId)).ToList());
 
         SetLowStockThreshold(50);
     }
@@ -185,6 +195,32 @@ public class SearchPurchasedProductsQueryHandlerTests
         var product = response.Results.Single();
         product.CurrentListPrice.Amount.Should().Be(quantity >= 100 ? 8m : 10m);
         product.IsPriceChanged.Should().Be(expectedChanged);
+    }
+
+    [Fact]
+    public async Task Handle_ListPriceOfTheTierChanged_IsChanged()
+    {
+        AddProduct("p1", daysAgo: 3, quantity: 100, price: 8m);
+        AddCatalogProduct("p1", price: 10m, tierPrices: [(1, 10m), (100, 9m)]);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        var product = response.Results.Single();
+        product.CurrentListPrice.Amount.Should().Be(9m);
+        product.IsPriceChanged.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Handle_BoughtBelowEveryTier_ComparesWithTheNominalListPrice()
+    {
+        AddProduct("p1", daysAgo: 3, quantity: 2, price: 10m);
+        AddCatalogProduct("p1", price: 10m, tierPrices: [(5, 10m), (100, 8m)]);
+
+        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery());
+
+        var product = response.Results.Single();
+        product.CurrentListPrice.Amount.Should().Be(10m);
+        product.IsPriceChanged.Should().BeFalse();
     }
 
     [Fact]
@@ -504,7 +540,8 @@ public class SearchPurchasedProductsQueryHandlerTests
 
     private SearchPurchasedProductsQueryHandler CreateHandler()
     {
-        var catalogService = new PurchasedProductCatalogService(_mediatorMock.Object, _platformMemoryCache);
+        var catalogService = new PurchasedProductCatalogService(_mediatorMock.Object, _platformMemoryCache, _storeServiceMock.Object,
+            _pricingEvaluatorServiceMock.Object, Mock.Of<IGenericPipelineLauncher>());
 
         return new SearchPurchasedProductsQueryHandler(_historyServiceMock.Object, catalogService, _storeServiceMock.Object, _timeProvider);
     }
@@ -597,10 +634,18 @@ public class SearchPurchasedProductsQueryHandlerTests
                 new ProductPrice(Usd)
                 {
                     ListPrice = listPrice,
-                    TierPrices = tierPrices?.Select(x => new TierPrice(new Money(x.Price, Usd), x.Quantity)).ToList() ?? [],
+                    TierPrices = tierPrices?.Select(x => new TierPrice(listPrice, new Money(x.Price, Usd), x.Quantity)).ToList() ?? [],
                 },
             ],
             AllInventories = [new InventoryInfo { InStockQuantity = inStock }],
         });
+
+        _prices.AddRange((tierPrices ?? [(1, price)]).Select(x => new Price
+        {
+            ProductId = productId,
+            Currency = Usd.Code,
+            MinQuantity = (int)x.Quantity,
+            List = x.Price,
+        }));
     }
 }

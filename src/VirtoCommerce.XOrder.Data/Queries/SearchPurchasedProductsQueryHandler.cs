@@ -212,21 +212,25 @@ public class SearchPurchasedProductsQueryHandler :
         product.BrandName = catalogInfo?.BrandName;
         product.AvailableQuantity = catalogInfo?.AvailableQuantity;
         product.CurrentPrice = catalogInfo?.Price;
-        product.CurrentListPrice = catalogInfo is { IsConfigurable: false, Price: not null } ? GetCurrentListPrice(catalogInfo.Price, product.LastLine) : null;
+        product.CurrentListPrice = catalogInfo is { IsConfigurable: false, Price: not null } ? GetCurrentListPrice(catalogInfo, product.LastLine) : null;
     }
 
     /// <summary>
-    /// The same kind of price as the order line's price before discounts, so the two can be compared.
+    /// The list price the cart puts into a line of the last ordered quantity, so it compares with the order line's price before discounts.
     /// </summary>
-    protected virtual Money GetCurrentListPrice(ProductPrice currentPrice, PurchasedProductLine lastLine)
+    protected virtual Money GetCurrentListPrice(PurchasedProductCatalogInfo catalogInfo, PurchasedProductLine lastLine)
     {
+        var currency = catalogInfo.Price.Currency;
+
         // Prices in different currencies cannot be compared.
-        if (currentPrice.Currency?.Code.EqualsIgnoreCase(lastLine.Currency) != true)
+        if (currency?.Code.EqualsIgnoreCase(lastLine.Currency) != true)
         {
             return null;
         }
 
-        return currentPrice.GetTierPrice(lastLine.Quantity).Price;
+        var price = catalogInfo.Prices.LastOrDefault(x => x.MinQuantity <= lastLine.Quantity) ?? catalogInfo.Prices.FirstOrDefault();
+
+        return price == null ? null : new Money(price.List, currency);
     }
 
     protected virtual int GetLowStockThreshold(Store store)
