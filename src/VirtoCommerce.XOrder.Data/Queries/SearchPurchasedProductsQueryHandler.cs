@@ -28,7 +28,7 @@ public class SearchPurchasedProductsQueryHandler :
     IQueryHandler<SearchOrganizationPurchasedProductsQuery, SearchPurchasedProductsResponse>
 {
     private const double DefaultReorderDueRatio = 0.85;
-    private const decimal DefaultPriceChangeThreshold = 0.005m;
+    private const decimal DefaultPriceChangeThreshold = 0m;
 
     /// <summary>
     /// The order status facet's name, the same as the order search's status facet.
@@ -63,7 +63,7 @@ public class SearchPurchasedProductsQueryHandler :
     protected virtual double ReorderDueRatio => DefaultReorderDueRatio;
 
     /// <summary>
-    /// Relative difference between the two catalog prices from which the price counts as changed.
+    /// Relative difference between the two catalog prices above which the price counts as changed.
     /// </summary>
     protected virtual decimal PriceChangeThreshold => DefaultPriceChangeThreshold;
 
@@ -305,21 +305,25 @@ public class SearchPurchasedProductsQueryHandler :
         product.BrandName = catalogInfo?.BrandName;
         product.AvailableQuantity = catalogInfo?.AvailableQuantity;
         product.CurrentPrice = catalogInfo?.Price;
-        product.CurrentListPrice = catalogInfo is { IsConfigurable: false, Price: not null } ? GetCurrentListPrice(catalogInfo.Price, product.LastLine) : null;
+        product.CurrentListPrice = catalogInfo is { IsConfigurable: false, Price: not null } ? GetCurrentListPrice(catalogInfo, product.LastLine) : null;
     }
 
     /// <summary>
-    /// The same kind of price as the order line's price before discounts, so the two can be compared.
+    /// The list price the cart puts into a line of the last ordered quantity, so it compares with the order line's price before discounts.
     /// </summary>
-    protected virtual Money GetCurrentListPrice(ProductPrice currentPrice, PurchasedProductLine lastLine)
+    protected virtual Money GetCurrentListPrice(PurchasedProductCatalogInfo catalogInfo, PurchasedProductLine lastLine)
     {
+        var currency = catalogInfo.Price.Currency;
+
         // Prices in different currencies cannot be compared.
-        if (currentPrice.Currency?.Code.EqualsIgnoreCase(lastLine.Currency) != true)
+        if (currency?.Code.EqualsIgnoreCase(lastLine.Currency) != true)
         {
             return null;
         }
 
-        return currentPrice.GetTierPrice(lastLine.Quantity).Price;
+        var price = catalogInfo.Prices.LastOrDefault(x => x.MinQuantity <= lastLine.Quantity) ?? catalogInfo.Prices.FirstOrDefault();
+
+        return price == null ? null : new Money(price.List, currency);
     }
 
     protected virtual int GetLowStockThreshold(Store store)
@@ -350,7 +354,7 @@ public class SearchPurchasedProductsQueryHandler :
             return false;
         }
 
-        return Math.Abs(currentListPrice.InternalAmount - lastPrice) / lastPrice >= PriceChangeThreshold;
+        return Math.Abs(currentListPrice.InternalAmount - lastPrice) / lastPrice > PriceChangeThreshold;
     }
 
     protected virtual bool MatchesKeyword(ExpPurchasedProduct product, string keyword)

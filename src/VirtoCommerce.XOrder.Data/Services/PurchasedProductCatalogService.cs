@@ -9,13 +9,18 @@ using VirtoCommerce.MarketingModule.Core.Model.Promotions;
 using VirtoCommerce.Platform.Caching;
 using VirtoCommerce.Platform.Core.Caching;
 using VirtoCommerce.Platform.Core.Common;
+using VirtoCommerce.PricingModule.Core.Services;
+using VirtoCommerce.StoreModule.Core.Model;
+using VirtoCommerce.StoreModule.Core.Services;
 using VirtoCommerce.Xapi.Core.Models;
+using VirtoCommerce.Xapi.Core.Pipelines;
 using VirtoCommerce.XCatalog.Core.Models;
 using VirtoCommerce.XCatalog.Core.Queries;
 using VirtoCommerce.XOrder.Core.Models;
 using VirtoCommerce.XOrder.Core.Services;
 using static VirtoCommerce.XCatalog.Core.ModuleConstants;
 using Price = VirtoCommerce.PricingModule.Core.Model.Price;
+using PriceEvaluationContext = VirtoCommerce.PricingModule.Core.Model.PriceEvaluationContext;
 using PricelistAssignment = VirtoCommerce.PricingModule.Core.Model.PricelistAssignment;
 
 namespace VirtoCommerce.XOrder.Data.Services;
@@ -29,11 +34,22 @@ public class PurchasedProductCatalogService : IPurchasedProductCatalogService
 
     private readonly IMediator _mediator;
     private readonly IPlatformMemoryCache _platformMemoryCache;
+    private readonly IStoreService _storeService;
+    private readonly IPricingEvaluatorService _pricingEvaluatorService;
+    private readonly IGenericPipelineLauncher _pipeline;
 
-    public PurchasedProductCatalogService(IMediator mediator, IPlatformMemoryCache platformMemoryCache)
+    public PurchasedProductCatalogService(
+        IMediator mediator,
+        IPlatformMemoryCache platformMemoryCache,
+        IStoreService storeService,
+        IPricingEvaluatorService pricingEvaluatorService,
+        IGenericPipelineLauncher pipeline)
     {
         _mediator = mediator;
         _platformMemoryCache = platformMemoryCache;
+        _storeService = storeService;
+        _pricingEvaluatorService = pricingEvaluatorService;
+        _pipeline = pipeline;
     }
 
     /// <summary>
@@ -90,6 +106,7 @@ public class PurchasedProductCatalogService : IPurchasedProductCatalogService
     protected virtual async Task<IList<PurchasedProductCatalogInfo>> LoadCatalogInfosNoCacheAsync(PurchasedProductCatalogContext context, IList<string> productIds, CancellationToken cancellationToken)
     {
         var result = new List<PurchasedProductCatalogInfo>();
+        var priceEvaluationContext = await CreatePriceEvaluationContextAsync(context);
 
         foreach (var batch in productIds.Chunk(ProductBatchSize))
         {
@@ -98,6 +115,7 @@ public class PurchasedProductCatalogService : IPurchasedProductCatalogService
             // Loading by id, unlike a catalog search, also returns inactive products, which are no longer sold.
             var catalogInfos = (response.Products ?? []).Where(x => x.IndexedProduct?.IsActive == true).Select(CreateCatalogInfo).ToList();
             await SetIsConfigurableAsync(catalogInfos, cancellationToken);
+            await SetPricesAsync(priceEvaluationContext, catalogInfos);
 
             result.AddRange(catalogInfos);
         }
@@ -121,6 +139,41 @@ public class PurchasedProductCatalogService : IPurchasedProductCatalogService
         {
             catalogInfo.IsConfigurable = isConfigurable.GetValueOrDefault(catalogInfo.ProductId);
         }
+    }
+
+    protected virtual async Task SetPricesAsync(PriceEvaluationContext priceEvaluationContext, IList<PurchasedProductCatalogInfo> catalogInfos)
+    {
+        if (catalogInfos.Count == 0)
+        {
+            return;
+        }
+
+        priceEvaluationContext.ProductIds = catalogInfos.Select(x => x.ProductId).ToArray();
+
+        var prices = (await _pricingEvaluatorService.EvaluateProductPricesAsync(priceEvaluationContext)).ToLookup(x => x.ProductId);
+
+        foreach (var catalogInfo in catalogInfos)
+        {
+            catalogInfo.Prices = prices[catalogInfo.ProductId].OrderBy(x => x.MinQuantity).ThenBy(x => x.List).ToList();
+        }
+    }
+
+    protected virtual async Task<PriceEvaluationContext> CreatePriceEvaluationContextAsync(PurchasedProductCatalogContext context)
+    {
+        var store = await _storeService.GetNoCloneAsync(context.StoreId, StoreResponseGroup.StoreInfo.ToString());
+
+        var priceEvaluationContext = AbstractTypeFactory<PriceEvaluationContext>.TryCreateInstance();
+        priceEvaluationContext.Currency = context.CurrencyCode;
+        priceEvaluationContext.StoreId = context.StoreId;
+        priceEvaluationContext.CatalogId = store?.Catalog;
+        priceEvaluationContext.CustomerId = context.UserId;
+        priceEvaluationContext.OrganizationId = context.OrganizationId;
+        priceEvaluationContext.Language = context.CultureName;
+        priceEvaluationContext.CertainDate = DateTime.UtcNow;
+
+        await _pipeline.Execute(priceEvaluationContext);
+
+        return priceEvaluationContext;
     }
 
     protected virtual LoadProductsQuery CreateLoadProductsQuery(PurchasedProductCatalogContext context, IList<string> productIds)

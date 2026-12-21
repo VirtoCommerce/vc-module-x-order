@@ -12,6 +12,7 @@
     <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="VirtoCommerce.OrdersModule.Core" Version="3.1028.0-alpha.1492-vcst-7321-purchased-product-lines" />
     <PackageReference Include="VirtoCommerce.PaymentModule.Core" Version="3.1010.0" />
+    <PackageReference Include="VirtoCommerce.PricingModule.Core" Version="3.1008.0" />
     <PackageReference Include="VirtoCommerce.Xapi.Core" Version="3.1031.0" />
     <PackageReference Include="VirtoCommerce.XCart.Core" Version="3.1048.0" />
     <PackageReference Include="VirtoCommerce.XCatalog.Core" Version="3.1025.0" />
