@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using GraphQL.Types;
 using GraphQL.Types.Relay;
 using VirtoCommerce.Xapi.Core.Infrastructure;
@@ -19,7 +20,7 @@ public class PurchasedProductConnectionType<TNodeType> : ConnectionType<TNodeTyp
 
         Field<NonNullGraphType<ListGraphType<NonNullGraphType<CoreFacets.TermFacetResultType>>>>("term_facets")
             .Description("Term facets: the order status facet")
-            .Resolve(context => ((PurchasedProductConnection<ExpPurchasedProduct>)context.Source).TermFacets);
+            .Resolve(context => ((PurchasedProductConnection<ExpPurchasedProduct>)context.Source).Facets.OfType<TermFacetResult>());
     }
 }
 
@@ -32,5 +33,5 @@ public class PurchasedProductConnection<TNode> : PagedConnection<TNode>
 
     public IList<PurchasedProductQuickFilter> QuickFilters { get; set; } = [];
 
-    public IList<TermFacetResult> TermFacets { get; set; } = [];
+    public IList<FacetResult> Facets { get; set; } = [];
 }

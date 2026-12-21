@@ -24,6 +24,7 @@ using VirtoCommerce.PricingModule.Core.Services;
 using VirtoCommerce.StoreModule.Core.Model;
 using VirtoCommerce.StoreModule.Core.Services;
 using VirtoCommerce.Xapi.Core.Models;
+using VirtoCommerce.Xapi.Core.Models.Facets;
 using VirtoCommerce.Xapi.Core.Pipelines;
 using VirtoCommerce.XCatalog.Core.Models;
 using VirtoCommerce.XCatalog.Core.Queries;
@@ -96,12 +97,9 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_OrderStatuses_ListsProductsBoughtInAnyOfThem()
     {
-        AddProduct("p1", daysAgo: 30);
-        AddProduct("p2", daysAgo: 20);
-        AddProduct("p3", daysAgo: 10);
-        AddLine("1", daysAgo: 30, "p1", status: "New");
-        AddLine("2", daysAgo: 20, "p2", status: "Processing");
-        AddLine("3", daysAgo: 10, "p3");
+        AddProduct("p1", daysAgo: 30, orderStatuses: ["New", "Cancelled"]);
+        AddProduct("p2", daysAgo: 20, orderStatuses: ["Processing"]);
+        AddProduct("p3", daysAgo: 10, orderStatuses: ["Completed"]);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { OrderStatuses = ["new", "Processing"] });
 
@@ -110,33 +108,17 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     [Fact]
-    public async Task Handle_OrderStatuses_MatchesAProductByItsCancelledOrderToo()
+    public async Task Handle_OrderStatusFacet_CountsProductsPerStatus_InTheDictionaryOrder_WithLocalizedNames()
     {
-        AddProduct("p1", daysAgo: 30);
-        AddLine("1", daysAgo: 30, "p1");
-        AddLine("2", daysAgo: 10, "p1", isCancelled: true);
-
-        var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { OrderStatuses = ["Cancelled"] });
-
-        response.Results.Should().ContainSingle().Which.ProductId.Should().Be("p1");
-    }
-
-    [Fact]
-    public async Task Handle_OrderStatusFacet_CountsProductsPerStatus_InTheStoreOrder_WithLocalizedNames()
-    {
-        AddProduct("p1", daysAgo: 10);
-        AddProduct("p2", daysAgo: 10);
-        AddProduct("p3", daysAgo: 5);
-        AddLine("1", daysAgo: 30, "p1", status: "Completed");
-        AddLine("2", daysAgo: 20, "p1", status: "Completed");
-        AddLine("3", daysAgo: 10, "p2", status: "New");
-        AddLine("3", daysAgo: 10, "p1", status: "New");
-        AddLine("4", daysAgo: 5, "p3", status: "Legacy");
+        AddProduct("p1", daysAgo: 10, orderStatuses: ["Completed", "New"]);
+        AddProduct("p2", daysAgo: 10, orderStatuses: ["New"]);
+        AddProduct("p3", daysAgo: 5, orderStatuses: ["Legacy"]);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { CultureName = "fr-FR" });
 
-        var facet = response.TermFacets.Should().ContainSingle().Subject;
+        var facet = response.Facets.OfType<TermFacetResult>().Should().ContainSingle().Subject;
         facet.Name.Should().Be(SearchPurchasedProductsQueryHandler.OrderStatusFacetName);
+        facet.Label.Should().Be(SearchPurchasedProductsQueryHandler.OrderStatusFacetName);
         facet.Terms.Select(x => (x.Term, x.Label, x.Count)).Should().Equal(
             ("New", "Nouveau", 2L),
             ("Completed", "Terminé", 1L),
@@ -147,15 +129,13 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_OrderStatusFacet_LeavesOutItsOwnSelection_AndMarksIt()
     {
-        AddProduct("p1", daysAgo: 30);
-        AddProduct("p2", daysAgo: 20);
-        AddLine("1", daysAgo: 30, "p1", status: "New");
-        AddLine("2", daysAgo: 20, "p2");
+        AddProduct("p1", daysAgo: 30, orderStatuses: ["New"]);
+        AddProduct("p2", daysAgo: 20, orderStatuses: ["Completed"]);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { OrderStatuses = ["New"] });
 
         response.Results.Should().ContainSingle();
-        response.TermFacets.Single().Terms.Select(x => (x.Term, x.Count, x.IsSelected)).Should().Equal(
+        response.Facets.OfType<TermFacetResult>().Single().Terms.Select(x => (x.Term, x.Count, x.IsSelected)).Should().Equal(
             ("New", 1L, true),
             ("Completed", 1L, false));
     }
@@ -163,10 +143,8 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_FiltersCount_WithTheOtherFiltersSelection()
     {
-        AddProduct("p1", daysAgo: 30);
-        AddProduct("p2", daysAgo: 20);
-        AddLine("1", daysAgo: 30, "p1", status: "New");
-        AddLine("2", daysAgo: 20, "p2");
+        AddProduct("p1", daysAgo: 30, orderStatuses: ["New"]);
+        AddProduct("p2", daysAgo: 20, orderStatuses: ["Completed"]);
         AddCatalogProduct("p1", price: 10m, inStock: 1);
         AddCatalogProduct("p2", price: 10m);
 
@@ -179,7 +157,7 @@ public class SearchPurchasedProductsQueryHandlerTests
         response.Results.Should().BeEmpty();
         response.QuickFilters.Single(x => x.Name == PurchasedProductQuickFilter.All).Count.Should().Be(1);
         response.QuickFilters.Single(x => x.Name == PurchasedProductQuickFilter.LowStock).Count.Should().Be(0);
-        response.TermFacets.Single().Terms.Select(x => (x.Term, x.Count, x.IsSelected)).Should().Equal(
+        response.Facets.OfType<TermFacetResult>().Single().Terms.Select(x => (x.Term, x.Count, x.IsSelected)).Should().Equal(
             ("New", 1L, false),
             ("Completed", 0L, true));
     }
@@ -187,15 +165,13 @@ public class SearchPurchasedProductsQueryHandlerTests
     [Fact]
     public async Task Handle_OrderStatusFacet_NamesStatusesByTheDictionaryKey()
     {
-        AddProduct("p1", daysAgo: 30);
-        AddProduct("p2", daysAgo: 20);
-        AddLine("1", daysAgo: 30, "p1", status: "new");
-        AddLine("2", daysAgo: 20, "p2", status: "NEW");
+        AddProduct("p1", daysAgo: 30, orderStatuses: ["new"]);
+        AddProduct("p2", daysAgo: 20, orderStatuses: ["NEW"]);
 
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { OrderStatuses = ["processing"] });
 
         response.Results.Should().BeEmpty();
-        response.TermFacets.Single().Terms.Select(x => (x.Term, x.Label, x.Count, x.IsSelected)).Should().Equal(
+        response.Facets.OfType<TermFacetResult>().Single().Terms.Select(x => (x.Term, x.Label, x.Count, x.IsSelected)).Should().Equal(
             ("New", "Nouveau", 2L, false),
             ("Processing", "En cours", 0L, true));
     }
@@ -559,7 +535,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     [InlineData(null)]
     [InlineData("items.ordersCount")]
     [InlineData("edges.node.ordersCount")]
-    public async Task Handle_OrdersNotRequested_DoesNotAttachTheOrderLines(string includeField)
+    public async Task Handle_OrdersNotRequested_DoesNotReadTheOrderLines(string includeField)
     {
         AddProduct("p1", daysAgo: 1);
         AddLine("1", daysAgo: 1, "p1");
@@ -567,8 +543,7 @@ public class SearchPurchasedProductsQueryHandlerTests
         var response = await SearchAsync(new SearchCustomerPurchasedProductsQuery { IncludeFields = includeField == null ? [] : [includeField] });
 
         response.Results.Should().ContainSingle().Which.Lines.Should().BeEmpty();
-        // Read once, for the order status facet only.
-        _historyServiceMock.Verify(x => x.GetLinesAsync(It.IsAny<PurchasedProductHistoryRequest>(), It.IsAny<IList<string>>()), Times.Once);
+        _historyServiceMock.Verify(x => x.GetLinesAsync(It.IsAny<PurchasedProductHistoryRequest>(), It.IsAny<IList<string>>()), Times.Never);
     }
 
     [Fact]
@@ -679,7 +654,7 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     private PurchasedProductSummary AddProduct(string productId, int daysAgo, int quantity = 1, decimal price = 10m,
-        int? firstDaysAgo = null, int orderDaysCount = 1, string currency = "USD", string name = null, string sku = null)
+        int? firstDaysAgo = null, int orderDaysCount = 1, string currency = "USD", string name = null, string sku = null, IList<string> orderStatuses = null)
     {
         var summary = new PurchasedProductSummary
         {
@@ -690,6 +665,7 @@ public class SearchPurchasedProductsQueryHandlerTests
             OrderDaysCount = orderDaysCount,
             LastQuantity = quantity,
             LastLine = CreateLine($"{productId}-last", daysAgo, productId, quantity, price, isCancelled: false, currency, name, sku),
+            OrderStatuses = orderStatuses ?? [],
         };
 
         _summaries.Add(summary);
@@ -697,11 +673,9 @@ public class SearchPurchasedProductsQueryHandlerTests
         return summary;
     }
 
-    private void AddLine(string orderNumber, int daysAgo, string productId, bool isCancelled = false, string status = null)
+    private void AddLine(string orderNumber, int daysAgo, string productId, bool isCancelled = false)
     {
-        var line = CreateLine(orderNumber, daysAgo, productId, quantity: 1, price: 10m, isCancelled, currency: "USD", name: null, sku: null);
-        line.OrderStatus = status ?? line.OrderStatus;
-        _lines.Add(line);
+        _lines.Add(CreateLine(orderNumber, daysAgo, productId, quantity: 1, price: 10m, isCancelled, currency: "USD", name: null, sku: null));
     }
 
     private static PurchasedProductLine CreateLine(string orderNumber, int daysAgo, string productId, int quantity, decimal price,

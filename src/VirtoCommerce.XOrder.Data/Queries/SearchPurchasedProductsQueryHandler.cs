@@ -121,10 +121,9 @@ public class SearchPurchasedProductsQueryHandler :
         }
 
         var found = products.Where(x => MatchesKeyword(x, request.Keyword)).ToList();
-        var orderStatuses = await LoadOrderStatusesAsync(criteria, found);
 
         // Each filter's counts leave out its own selection, so every option keeps showing what picking it would return.
-        var foundInStatuses = found.Where(x => MatchesOrderStatuses(orderStatuses[x.ProductId], request.OrderStatuses)).ToList();
+        var foundInStatuses = found.Where(x => MatchesOrderStatuses(x, request.OrderStatuses)).ToList();
         var foundInQuickFilter = found.Where(x => MatchesQuickFilter(x, request.QuickFilter)).ToList();
         var filtered = foundInStatuses.Where(x => MatchesQuickFilter(x, request.QuickFilter)).ToList();
         var page = Sort(filtered, request.Sort).Skip(request.Skip).Take(request.Take).ToList();
@@ -139,45 +138,28 @@ public class SearchPurchasedProductsQueryHandler :
             TotalCount = filtered.Count,
             Results = page,
             QuickFilters = GetQuickFilters(foundInStatuses),
-            TermFacets = [await GetOrderStatusFacetAsync(foundInQuickFilter, orderStatuses, request)],
+            Facets = [await GetOrderStatusFacetAsync(foundInQuickFilter, request)],
         };
-    }
-
-    /// <summary>
-    /// The statuses of the orders each product was bought in, cancelled ones included.
-    /// </summary>
-    protected virtual async Task<ILookup<string, string>> LoadOrderStatusesAsync(PurchasedProductHistoryRequest criteria, IList<ExpPurchasedProduct> products)
-    {
-        if (products.Count == 0)
-        {
-            return Array.Empty<string>().ToLookup(x => x, StringComparer.OrdinalIgnoreCase);
-        }
-
-        var lines = await _purchasedProductHistoryService.GetLinesAsync(criteria, products.Select(x => x.ProductId).ToList());
-
-        return lines
-            .Where(x => !string.IsNullOrEmpty(x.OrderStatus))
-            .ToLookup(x => x.ProductId, x => x.OrderStatus, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
     /// A product matches the statuses when any of its orders, a cancelled one included, has one of them.
     /// </summary>
-    protected virtual bool MatchesOrderStatuses(IEnumerable<string> productOrderStatuses, IList<string> orderStatuses)
+    protected virtual bool MatchesOrderStatuses(ExpPurchasedProduct product, IList<string> orderStatuses)
     {
         if (orderStatuses.IsNullOrEmpty())
         {
             return true;
         }
 
-        return productOrderStatuses.Any(status => orderStatuses.Contains(status, StringComparer.OrdinalIgnoreCase));
+        return product.OrderStatuses.Any(status => orderStatuses.Contains(status, StringComparer.OrdinalIgnoreCase));
     }
 
     /// <summary>
     /// The statuses the products were bought in, and the selected ones even when no product is left with them,
-    /// in the order of the platform's order status dictionary (<c>Order.Status</c>), with their names in the request's language.
+    /// as the order status dictionary lists them, with their names in the request's language.
     /// </summary>
-    protected virtual async Task<TermFacetResult> GetOrderStatusFacetAsync(IList<ExpPurchasedProduct> products, ILookup<string, string> orderStatuses, SearchPurchasedProductsQuery request)
+    protected virtual async Task<TermFacetResult> GetOrderStatusFacetAsync(IList<ExpPurchasedProduct> products, SearchPurchasedProductsQuery request)
     {
         var dictionary = (await _localizableSettingService.GetValuesAsync(OrderSettings.OrderStatus.Name, request.CultureName) ?? [])
             .Where(x => !string.IsNullOrEmpty(x.Key))
@@ -188,7 +170,7 @@ public class SearchPurchasedProductsQueryHandler :
         string ToTerm(string status) => dictionary.FirstOrDefault(x => x.Key.EqualsIgnoreCase(status))?.Key ?? status;
 
         var counts = products
-            .SelectMany(product => orderStatuses[product.ProductId]
+            .SelectMany(product => product.OrderStatuses
                 .Select(ToTerm)
                 .Distinct(StringComparer.OrdinalIgnoreCase))
             .GroupBy(term => term, StringComparer.OrdinalIgnoreCase)
@@ -208,6 +190,7 @@ public class SearchPurchasedProductsQueryHandler :
         return new TermFacetResult
         {
             Name = OrderStatusFacetName,
+            Label = OrderStatusFacetName,
             Terms = terms
                 .Select(term => new FacetTerm
                 {
@@ -237,6 +220,7 @@ public class SearchPurchasedProductsQueryHandler :
         product.LastLine = lastLine;
         product.LastQuantity = summary.LastQuantity;
         product.ReorderIntervalDays = GetReorderIntervalDays(summary);
+        product.OrderStatuses = summary.OrderStatuses;
 
         return product;
     }

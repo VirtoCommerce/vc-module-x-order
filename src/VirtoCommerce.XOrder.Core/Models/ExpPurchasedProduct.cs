@@ -58,4 +58,9 @@ public class ExpPurchasedProduct
     /// Cancelled lines included, newest first. Loaded only when the query asks for the orders.
     /// </summary>
     public IList<PurchasedProductLine> Lines { get; set; } = [];
+
+    /// <summary>
+    /// Statuses of all orders with the product, cancelled ones included.
+    /// </summary>
+    public IList<string> OrderStatuses { get; set; } = [];
 }
