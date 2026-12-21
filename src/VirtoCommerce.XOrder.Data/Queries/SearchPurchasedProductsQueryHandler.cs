@@ -26,7 +26,7 @@ public class SearchPurchasedProductsQueryHandler :
     IQueryHandler<SearchOrganizationPurchasedProductsQuery, SearchPurchasedProductsResponse>
 {
     private const double DefaultReorderDueRatio = 0.85;
-    private const decimal DefaultPriceChangeThreshold = 0.005m;
+    private const decimal DefaultPriceChangeThreshold = 0m;
 
     private static readonly string[] _ordersFieldPaths = ["items.orders", "edges.node.orders"];
 
@@ -53,7 +53,7 @@ public class SearchPurchasedProductsQueryHandler :
     protected virtual double ReorderDueRatio => DefaultReorderDueRatio;
 
     /// <summary>
-    /// Relative difference between the two catalog prices from which the price counts as changed.
+    /// Relative difference between the two catalog prices above which the price counts as changed.
     /// </summary>
     protected virtual decimal PriceChangeThreshold => DefaultPriceChangeThreshold;
 
@@ -261,7 +261,7 @@ public class SearchPurchasedProductsQueryHandler :
             return false;
         }
 
-        return Math.Abs(currentListPrice.InternalAmount - lastPrice) / lastPrice >= PriceChangeThreshold;
+        return Math.Abs(currentListPrice.InternalAmount - lastPrice) / lastPrice > PriceChangeThreshold;
     }
 
     protected virtual bool MatchesKeyword(ExpPurchasedProduct product, string keyword)

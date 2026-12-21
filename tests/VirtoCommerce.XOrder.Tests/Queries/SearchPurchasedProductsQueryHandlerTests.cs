@@ -154,10 +154,10 @@ public class SearchPurchasedProductsQueryHandlerTests
     }
 
     [Theory]
-    [InlineData("10.04", false)]
-    [InlineData("10.05", true)]
-    [InlineData("9.90", true)]
-    public async Task Handle_PriceChanged_FromHalfAPercent(string currentPrice, bool expectedChanged)
+    [InlineData("10.00", false)]
+    [InlineData("10.01", true)]
+    [InlineData("9.99", true)]
+    public async Task Handle_PriceChanged_OnAnyDifference(string currentPrice, bool expectedChanged)
     {
         AddProduct("p1", daysAgo: 3, price: 10m);
         AddCatalogProduct("p1", decimal.Parse(currentPrice, CultureInfo.InvariantCulture));
