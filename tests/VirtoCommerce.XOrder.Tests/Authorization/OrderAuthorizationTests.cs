@@ -356,6 +356,53 @@ namespace VirtoCommerce.XOrder.Tests.Authorization
             context.HasSucceeded.Should().BeTrue();
         }
 
+        [Fact]
+        public async Task CanAccessOrderAuthorizationHandler_SearchCustomerPurchasedProducts_ScopesToCurrentUser()
+        {
+            var requirements = new[] { new CanAccessOrderAuthorizationRequirement() };
+            var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim("name", "userId")]));
+            var query = new SearchCustomerPurchasedProductsQuery { CustomerId = "anotherUserId" };
+
+            var context = new AuthorizationHandlerContext(requirements, user, query);
+            await CreateHandler().HandleAsync(context);
+
+            context.HasSucceeded.Should().BeTrue();
+            query.CustomerId.Should().Be("userId");
+        }
+
+        [Fact]
+        public async Task CanAccessOrderAuthorizationHandler_SearchCustomerPurchasedProducts_Anonymous_ShouldFail()
+        {
+            var requirements = new[] { new CanAccessOrderAuthorizationRequirement() };
+            var user = new ClaimsPrincipal(new ClaimsIdentity());
+            var query = new SearchCustomerPurchasedProductsQuery();
+
+            var context = new AuthorizationHandlerContext(requirements, user, query);
+            await CreateHandler().HandleAsync(context);
+
+            context.HasFailed.Should().BeTrue();
+        }
+
+        public static readonly IList<object[]> SearchOrganizationPurchasedProductsQueryTestData =
+        [
+            [new SearchOrganizationPurchasedProductsQuery { OrganizationId = "organization1" }, true],
+            [new SearchOrganizationPurchasedProductsQuery { OrganizationId = "organization3" }, false],
+            [new SearchOrganizationPurchasedProductsQuery { OrganizationId = null }, false],
+        ];
+
+        [Theory]
+        [MemberData(nameof(SearchOrganizationPurchasedProductsQueryTestData))]
+        public async Task CanAccessOrderAuthorizationHandler_SearchOrganizationPurchasedProducts(SearchOrganizationPurchasedProductsQuery query, bool succeeded)
+        {
+            var requirements = new[] { new CanAccessOrderAuthorizationRequirement() };
+            var user = new ClaimsPrincipal(new ClaimsIdentity([new Claim("name", "userId"), new Claim("memberId", "memberId")]));
+
+            var context = new AuthorizationHandlerContext(requirements, user, query);
+            await CreateHandler().HandleAsync(context);
+
+            context.HasSucceeded.Should().Be(succeeded);
+        }
+
         private CanAccessOrderAuthorizationHandler CreateHandler()
         {
             return new CanAccessOrderAuthorizationHandler(_memberServiceMock.Object, _organizationMembershipSearchServiceMock.Object, _customerOrderServiceMock.Object);

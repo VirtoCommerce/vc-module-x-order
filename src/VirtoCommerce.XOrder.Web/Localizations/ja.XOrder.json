@@ -7,6 +7,10 @@
     "XOrder.CreateAnonymousOrderEnabled": {
       "title": "匿名ユーザーが注文を作成できるようにする (xAPI)",
       "description": "この設定はストアレベルです"
+    },
+    "XOrder.PurchasedProductsLowStockThreshold": {
+      "title": "購入済み商品の在庫僅少しきい値 (xAPI)",
+      "description": "購入者の購入履歴にある商品は、利用可能な在庫数がこの数以下の場合（在庫切れを含む）、在庫僅少として表示されます。これはストア単位の設定です"
     }
   }
 }
