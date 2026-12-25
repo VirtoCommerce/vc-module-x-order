@@ -9,8 +9,8 @@
       "description": "Esta configuración es a nivel de tienda"
     },
     "XOrder.PurchasedProductsLowStockThreshold": {
-      "title": "Umbral de stock bajo para productos comprados (xAPI)",
-      "description": "Un producto del historial de compras del comprador se marca con stock bajo cuando su cantidad disponible es igual o inferior a este número, incluidos los agotados. Esta configuración se aplica a nivel de tienda"
+      "title": "Umbral de stock bajo (xAPI)",
+      "description": "La tienda marca un producto con stock bajo en el catálogo y en los pedidos del comprador cuando su cantidad disponible es igual o inferior a este número. El filtro de stock bajo de los artículos pedidos incluye también los agotados. Esta configuración se aplica a nivel de tienda"
     }
   }
 }

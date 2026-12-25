@@ -37,6 +37,7 @@ namespace VirtoCommerce.XOrder.Core
                     ValueType = SettingValueType.Integer,
                     GroupName = "Orders|General",
                     DefaultValue = DefaultPurchasedProductsLowStockThreshold,
+                    IsPublic = true,
                 };
 
                 public static IEnumerable<SettingDescriptor> AllSettings
