@@ -9,8 +9,8 @@
       "description": "Questa impostazione è a livello di negozio"
     },
     "XOrder.PurchasedProductsLowStockThreshold": {
-      "title": "Soglia di scorte basse per i prodotti acquistati (xAPI)",
-      "description": "Un prodotto dello storico acquisti dell'acquirente viene indicato con scorte basse quando la quantità disponibile è pari o inferiore a questo numero, esauriti inclusi. Questa impostazione si applica a livello di negozio"
+      "title": "Soglia di scorte basse (xAPI)",
+      "description": "Il negozio indica un prodotto con scorte basse nel catalogo e negli ordini dell'acquirente quando la quantità disponibile è pari o inferiore a questo numero. Il filtro scorte basse degli articoli ordinati include anche i prodotti esauriti. Questa impostazione si applica a livello di negozio"
     }
   }
 }
