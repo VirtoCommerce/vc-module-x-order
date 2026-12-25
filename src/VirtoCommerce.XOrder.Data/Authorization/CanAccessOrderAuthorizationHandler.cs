@@ -74,6 +74,15 @@ namespace VirtoCommerce.XOrder.Data.Authorization
                 {
                     result = await IsCustomerOrganization(context, organizationOrderQuery.OrganizationId);
                 }
+                else if (context.Resource is SearchCustomerPurchasedProductsQuery purchasedProductsQuery)
+                {
+                    purchasedProductsQuery.CustomerId = GetCurrentUserId(context);
+                    result = purchasedProductsQuery.CustomerId != null;
+                }
+                else if (context.Resource is SearchOrganizationPurchasedProductsQuery organizationPurchasedProductsQuery)
+                {
+                    result = await IsCustomerOrganization(context, organizationPurchasedProductsQuery.OrganizationId);
+                }
                 else if (context.Resource is SearchPaymentsQuery paymentsQuery)
                 {
                     paymentsQuery.CustomerId = GetCurrentUserId(context);

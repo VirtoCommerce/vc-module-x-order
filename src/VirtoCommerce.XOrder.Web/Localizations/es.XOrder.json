@@ -7,6 +7,10 @@
     "XOrder.CreateAnonymousOrderEnabled": {
       "title": "Permitir a los usuarios anónimos crear pedidos (xAPI)",
       "description": "Esta configuración es a nivel de tienda"
+    },
+    "XOrder.PurchasedProductsLowStockThreshold": {
+      "title": "Umbral de stock bajo para productos comprados (xAPI)",
+      "description": "Un producto del historial de compras del comprador se marca con stock bajo cuando su cantidad disponible es igual o inferior a este número, incluidos los agotados. Esta configuración se aplica a nivel de tienda"
     }
   }
 }
