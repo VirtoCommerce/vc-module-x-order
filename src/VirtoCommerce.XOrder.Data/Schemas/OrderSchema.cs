@@ -170,6 +170,7 @@ namespace VirtoCommerce.XOrder.Data.Schemas
 
                                 var command = (AuthorizePaymentCommand)context.GetArgument(type, _commandName);
                                 await CheckAuthAsync(context, command.OrderId);
+                                command.UserId = context.IsAuthenticated() ? context.GetCurrentUserId() : null;
 
                                 return await context.GetMediator().Send(command);
                             })

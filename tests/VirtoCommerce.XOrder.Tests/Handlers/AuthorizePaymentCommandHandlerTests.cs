@@ -61,16 +61,22 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
 
         private static AuthorizePaymentCommand Command(params (string Key, string Value)[] parameters)
         {
+            return PaidBy("customer-1", parameters);
+        }
+
+        private static AuthorizePaymentCommand PaidBy(string userId, params (string Key, string Value)[] parameters)
+        {
             return new AuthorizePaymentCommand
             {
                 OrderId = "order-1",
                 PaymentId = "payment-1",
+                UserId = userId,
                 Parameters = parameters.Select(x => new KeyValue { Key = x.Key, Value = x.Value }).ToArray(),
             };
         }
 
         [Fact]
-        public async Task Handle_PreparesTheRequestForTheOrdersCustomerBeforeThePaymentMethodRuns()
+        public async Task Handle_PreparesTheRequestForThePayerBeforeThePaymentMethodRuns()
         {
             StoredPaymentContext context = null;
             _manager
@@ -92,6 +98,41 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
             context.OrderId.Should().Be("order-1");
             context.PaymentId.Should().Be("payment-1");
             _paymentMethod.Requests.Should().ContainSingle().Which.StoreForFutureUse.Should().BeTrue("the payment method receives the typed request");
+        }
+
+        [Fact]
+        public async Task Handle_ColleaguePaysTheOrder_CardsAreTheColleagues()
+        {
+            StoredPaymentContext context = null;
+            _manager
+                .Setup(x => x.PrepareAsync(It.IsAny<PostProcessPaymentRequest>(), It.IsAny<StoredPaymentContext>()))
+                .Callback<PostProcessPaymentRequest, StoredPaymentContext>((_, ctx) => context = ctx)
+                .ReturnsAsync(StoredPaymentMethodOperationResult.Success());
+            _paymentMethod.Result = new PostProcessPaymentRequestResult { IsSuccess = true, NewPaymentStatus = PaymentStatus.Authorized, StoredPaymentMethod = new StoredPaymentMethod() };
+
+            var result = await Handler.Handle(PaidBy("colleague-1", (StoredCredentialParameterNames.StoreForFutureUse, "true")), CancellationToken.None);
+
+            result.IsSuccess.Should().BeTrue();
+            context.CustomerId.Should().Be("colleague-1", "the card is saved for, and checked against, the user who pays, not the order's customer");
+            context.OrganizationId.Should().Be("organization-1");
+            _manager.Verify(x => x.SaveFromPaymentAsync(
+                It.IsAny<IStoredCredentialPaymentRequest>(),
+                It.IsAny<IStoredCredentialPaymentResult>(),
+                It.Is<StoredPaymentContext>(c => c.CustomerId == "colleague-1")), Times.Once);
+        }
+
+        [Fact]
+        public async Task Handle_GuestPays_HasNoCardOwner()
+        {
+            StoredPaymentContext context = null;
+            _manager
+                .Setup(x => x.PrepareAsync(It.IsAny<PostProcessPaymentRequest>(), It.IsAny<StoredPaymentContext>()))
+                .Callback<PostProcessPaymentRequest, StoredPaymentContext>((_, ctx) => context = ctx)
+                .ReturnsAsync(StoredPaymentMethodOperationResult.Success());
+
+            await Handler.Handle(PaidBy(null, (StoredCredentialParameterNames.StoreForFutureUse, "true")), CancellationToken.None);
+
+            context.CustomerId.Should().BeNull("a guest can neither save a card nor pay with a saved one");
         }
 
         [Fact]

@@ -69,8 +69,8 @@ namespace VirtoCommerce.XOrder.Data.Commands
             };
 
             // Save the card or pay with a saved one: the posted storeForFutureUse, consentId and storedPaymentMethodId
-            // become typed request fields, and a saved card is checked against the order's customer.
-            var storedPaymentContext = GetStoredPaymentContext(paymentInfo.CustomerOrder, paymentInfo.Payment);
+            // become typed request fields, and a saved card is checked against the user who pays.
+            var storedPaymentContext = GetStoredPaymentContext(paymentInfo.CustomerOrder, paymentInfo.Payment, request.UserId);
             var prepareResult = await _storedPaymentMethodManager.PrepareAsync(postProcessPaymentRequest, storedPaymentContext);
             if (!prepareResult.IsSuccess)
             {
@@ -97,12 +97,16 @@ namespace VirtoCommerce.XOrder.Data.Commands
             return result;
         }
 
-        protected virtual StoredPaymentContext GetStoredPaymentContext(CustomerOrder order, PaymentIn payment)
+        /// <summary>
+        /// The card belongs to the user who pays, who is not always the order's customer: a colleague may pay an order of
+        /// the same organization. A guest (no user) can neither save a card nor pay with a saved one.
+        /// </summary>
+        protected virtual StoredPaymentContext GetStoredPaymentContext(CustomerOrder order, PaymentIn payment, string userId)
         {
             return new StoredPaymentContext
             {
                 StoreId = order.StoreId,
-                CustomerId = order.CustomerId,
+                CustomerId = userId,
                 OrganizationId = order.OrganizationId,
                 PaymentMethodCode = payment.GatewayCode,
                 OrderId = order.Id,
