@@ -159,7 +159,7 @@ namespace VirtoCommerce.XOrder.Core.Schemas
                 null,
                 async context => await dynamicPropertyResolverService.LoadDynamicPropertyValues(context.Source.Order, context.GetCultureName()));
 
-            ExtendableField<NonNullGraphType<ListGraphType<NonNullGraphType<StringGraphType>>>>("coupons", resolve: x => x.Source.GetCustomerOrderCoupons());
+            ExtendableFieldAsync<NonNullGraphType<ListGraphType<NonNullGraphType<StringGraphType>>>>("coupons", resolve: async x => await x.Source.GetCustomerOrderCoupons());
 
             ExtendableField<NonNullGraphType<ListGraphType<NonNullGraphType<OrderDiscountType>>>>("discounts", resolve: x => x.Source.Order.Discounts);
 
