@@ -59,6 +59,7 @@ namespace VirtoCommerce.XOrder.Data.Extensions
 
             services.AddScoped<IOrderProductResolver, OrderProductResolver>();
             services.AddTransient<IPurchasedProductCatalogService, PurchasedProductCatalogService>();
+            services.AddTransient<IOrderPaymentMethodsService, OrderPaymentMethodsService>();
 
             return services;
         }

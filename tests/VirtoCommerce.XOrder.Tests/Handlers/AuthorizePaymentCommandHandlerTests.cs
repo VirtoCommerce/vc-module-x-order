@@ -151,6 +151,34 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
         }
 
         [Fact]
+        public async Task Handle_OrderThatMustSaveTheCard_MethodThatCantSaveOne_IsRefused()
+        {
+            // E.g. an order with a subscription whose payment was switched to a method without saved cards.
+            _manager
+                .Setup(x => x.GetRequirementAsync(It.Is<StoredPaymentContext>(c => c.OrderId == "order-1")))
+                .ReturnsAsync(StoredPaymentRequirement.Required("consent-1", "A subscription will charge this card."));
+
+            var result = await Handler.Handle(Command(), CancellationToken.None);
+
+            result.IsSuccess.Should().BeFalse();
+            result.ErrorMessage.Should().NotBeNullOrEmpty();
+            _paymentMethod.Requests.Should().BeEmpty();
+        }
+
+        [Fact]
+        public async Task Handle_OrderThatNeedsNoSavedCard_AnyMethodPays()
+        {
+            _manager
+                .Setup(x => x.GetRequirementAsync(It.IsAny<StoredPaymentContext>()))
+                .ReturnsAsync(StoredPaymentRequirement.NotRequired);
+
+            var result = await Handler.Handle(Command(), CancellationToken.None);
+
+            result.IsSuccess.Should().BeTrue();
+            _paymentMethod.Requests.Should().ContainSingle();
+        }
+
+        [Fact]
         public async Task Handle_ApprovedPayment_RecordsTheCardThePaymentMethodSaved()
         {
             var saved = new StoredPaymentMethod { Token = "token-1" };

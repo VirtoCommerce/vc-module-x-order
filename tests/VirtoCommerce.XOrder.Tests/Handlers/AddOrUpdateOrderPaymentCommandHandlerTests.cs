@@ -10,6 +10,7 @@ using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
 using VirtoCommerce.PaymentModule.Core.Model;
 using VirtoCommerce.PaymentModule.Core.Model.Search;
+using VirtoCommerce.PaymentModule.Core.Model.StoredCredentials;
 using VirtoCommerce.PaymentModule.Core.Services;
 using VirtoCommerce.Xapi.Core.Infrastructure;
 using VirtoCommerce.XOrder.Core;
@@ -17,6 +18,7 @@ using VirtoCommerce.XOrder.Core.Commands;
 using VirtoCommerce.XOrder.Core.Models;
 using VirtoCommerce.XOrder.Core.Services;
 using VirtoCommerce.XOrder.Data.Commands;
+using VirtoCommerce.XOrder.Data.Services;
 using VirtoCommerce.XOrder.Tests.Helpers;
 using VirtoCommerce.XOrder.Tests.Helpers.Stubs;
 using Xunit;
@@ -29,7 +31,10 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
         private const string OldGatewayCode = "OldMethod";
         private const string NewGatewayCode = "NewMethod";
 
+        private const string CardGatewayCode = "CardMethod";
+
         private readonly Mock<ICustomerOrderService> _customerOrderServiceMock = new();
+        private StoredPaymentRequirement _requirement = StoredPaymentRequirement.NotRequired;
 
         [Fact]
         public async Task Handle_RequestWithPayments_AllPaymentFieldsMapped()
@@ -212,6 +217,31 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
         }
 
         [Fact]
+        public async Task Handle_Storefront_OrderThatMustSaveTheCard_CannotSwitchToMethodThatCantSaveIt()
+        {
+            // E.g. an unpaid order with a subscription switched to cash on the order's payment page.
+            _requirement = StoredPaymentRequirement.Required("consent-1", "A subscription will charge this card.");
+            var orderAggregate = GetOrderWithPayment(PaymentStatus.New);
+            orderAggregate.Order.InPayments.Single().GatewayCode = CardGatewayCode;
+
+            var act = () => Handle(orderAggregate, new ExpOrderPayment { Id = Specified(PaymentId), PaymentGatewayCode = Specified(NewGatewayCode) });
+
+            await act.Should().ThrowAsync<FluentValidation.ValidationException>();
+            _customerOrderServiceMock.Verify(x => x.SaveChangesAsync(It.IsAny<IList<CustomerOrder>>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task Handle_Storefront_OrderThatMustSaveTheCard_CanSwitchToCardMethod()
+        {
+            _requirement = StoredPaymentRequirement.Required("consent-1", "A subscription will charge this card.");
+            var orderAggregate = GetOrderWithPayment(PaymentStatus.New);
+
+            var result = await Handle(orderAggregate, new ExpOrderPayment { Id = Specified(PaymentId), PaymentGatewayCode = Specified(CardGatewayCode) });
+
+            result.Order.InPayments.Single().GatewayCode.Should().Be(CardGatewayCode);
+        }
+
+        [Fact]
         public async Task Handle_OrderManager_CanSetAmountOfProcessedPayment()
         {
             var orderAggregate = GetOrderWithPayment(PaymentStatus.Paid);
@@ -233,7 +263,8 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
             var handler = GetHandler(
                 orderAggregate,
                 new StubPaymentMethod(OldGatewayCode) { Price = 3m },
-                new StubPaymentMethod(NewGatewayCode) { Price = 7m });
+                new StubPaymentMethod(NewGatewayCode) { Price = 7m },
+                new StubStoredCardPaymentMethod(CardGatewayCode) { Price = 0m });
 
             return handler.Handle(request, CancellationToken.None);
         }
@@ -273,7 +304,7 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
                 .ReturnsAsync((PaymentMethodsSearchCriteria criteria, bool _) =>
                 {
                     var results = paymentMethods
-                        .Where(x => criteria.Codes == null || criteria.Codes.Contains(x.Code))
+                        .Where(x => criteria.Codes == null || criteria.Codes.Count == 0 || criteria.Codes.Contains(x.Code))
                         .ToList();
 
                     return new PaymentMethodsSearchResult { TotalCount = results.Count, Results = results };
@@ -285,7 +316,13 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
                 .Setup(x => x.CalculateTotals(It.IsAny<CustomerOrder>()))
                 .Callback<CustomerOrder>(order => order.Total = 97m + order.InPayments.Sum(x => x.Price));
 
-            return new AddOrUpdateOrderPaymentCommandHandler(orderAggregateRepositoryMock.Object, _customerOrderServiceMock.Object, paymentMethodsSearchServiceMock.Object, totalsCalculatorMock.Object);
+            var storedPaymentMethodManagerMock = new Mock<IStoredPaymentMethodManager>();
+            storedPaymentMethodManagerMock
+                .Setup(x => x.GetRequirementAsync(It.Is<StoredPaymentContext>(c => c.OrderId == orderAggregate.Order.Id)))
+                .ReturnsAsync(() => _requirement);
+            var orderPaymentMethodsService = new OrderPaymentMethodsService(paymentMethodsSearchServiceMock.Object, storedPaymentMethodManagerMock.Object);
+
+            return new AddOrUpdateOrderPaymentCommandHandler(orderAggregateRepositoryMock.Object, _customerOrderServiceMock.Object, paymentMethodsSearchServiceMock.Object, totalsCalculatorMock.Object, orderPaymentMethodsService);
         }
 
         private static Optional<T> Specified<T>(T value) => new(value, isSpecified: true);

@@ -4,6 +4,7 @@ using GraphQL;
 using GraphQL.Types;
 using VirtoCommerce.CoreModule.Core.Currency;
 using VirtoCommerce.OrdersModule.Core.Model;
+using VirtoCommerce.PaymentModule.Core.Model;
 using VirtoCommerce.PaymentModule.Core.Model.Search;
 using VirtoCommerce.PaymentModule.Core.Services;
 using VirtoCommerce.Platform.Core.Common;
@@ -11,6 +12,7 @@ using VirtoCommerce.Platform.Core.Settings;
 using VirtoCommerce.Xapi.Core.Extensions;
 using VirtoCommerce.Xapi.Core.Schemas;
 using VirtoCommerce.Xapi.Core.Services;
+using VirtoCommerce.XOrder.Core.Services;
 using OrderSettings = VirtoCommerce.OrdersModule.Core.ModuleConstants.Settings.General;
 
 namespace VirtoCommerce.XOrder.Core.Schemas
@@ -21,6 +23,15 @@ namespace VirtoCommerce.XOrder.Core.Schemas
             IDynamicPropertyResolverService dynamicPropertyResolverService,
             IPaymentMethodsSearchService paymentMethodsSearchService,
             ILocalizableSettingService localizableSettingService)
+            : this(dynamicPropertyResolverService, paymentMethodsSearchService, localizableSettingService, orderPaymentMethodsService: null)
+        {
+        }
+
+        public CustomerOrderType(
+            IDynamicPropertyResolverService dynamicPropertyResolverService,
+            IPaymentMethodsSearchService paymentMethodsSearchService,
+            ILocalizableSettingService localizableSettingService,
+            IOrderPaymentMethodsService orderPaymentMethodsService)
         {
             Field(x => x.Order.Id, nullable: false);
             Field(x => x.Order.OperationType, nullable: false);
@@ -167,18 +178,32 @@ namespace VirtoCommerce.XOrder.Core.Schemas
                 "Available payment methods",
                 resolve: async context =>
                 {
-                    var criteria = new PaymentMethodsSearchCriteria
+                    IList<PaymentMethod> methods;
+                    if (orderPaymentMethodsService != null)
                     {
-                        IsActive = true,
-                        StoreId = context.Source.Order.StoreId,
-                    };
+                        // The same methods addOrUpdateOrderPayment accepts, e.g. only card methods for an order with a subscription.
+                        methods = await orderPaymentMethodsService.GetAvailablePaymentMethodsAsync(context.Source.Order);
+                    }
+                    else
+                    {
+                        var criteria = new PaymentMethodsSearchCriteria
+                        {
+                            IsActive = true,
+                            StoreId = context.Source.Order.StoreId,
+                        };
 
-                    var result = await paymentMethodsSearchService.SearchAsync(criteria);
+                        methods = (await paymentMethodsSearchService.SearchAsync(criteria)).Results;
+                    }
 
-                    result.Results?.Apply(x => context.UserContext[x.Id] = context.Source);
+                    methods?.Apply(x => context.UserContext[x.Id] = context.Source);
 
-                    return result.Results;
+                    return methods;
                 });
+
+            ExtendableFieldAsync<NonNullGraphType<BooleanGraphType>>("cardSavingRequired",
+                "Whether paying this order saves the card whatever the payment form sends, e.g. because a subscription of the order will charge the card later",
+                resolve: async context => orderPaymentMethodsService != null
+                    && await orderPaymentMethodsService.RequiresSavedCardAsync(context.Source.Order));
 
             ExtendableField<ListGraphType<OrderTotalType>>("orderTotals",
                 "Order totals",
