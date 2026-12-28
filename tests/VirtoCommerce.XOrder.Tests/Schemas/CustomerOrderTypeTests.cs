@@ -50,7 +50,7 @@ public class CustomerOrderTypeTests
             });
 
         var aggregate = new CustomerOrderAggregate(null, usageSearchService.Object)
-            .GrabCustomerOrder(new CustomerOrder { Id = OrderId }, null, null, null);
+            .GrabCustomerOrder(new CustomerOrder { Id = OrderId }, null, null);
 
         // Only the field under test is exposed, so the schema does not need the dependencies of every nested order type
         var orderType = new ObjectGraphType<CustomerOrderAggregate> { Name = "CustomerOrderType" };
