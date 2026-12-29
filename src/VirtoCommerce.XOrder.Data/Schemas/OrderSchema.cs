@@ -170,8 +170,13 @@ namespace VirtoCommerce.XOrder.Data.Schemas
                                 var type = GenericTypeHelper.GetActualType<AuthorizePaymentCommand>();
 
                                 var command = (AuthorizePaymentCommand)context.GetArgument(type, _commandName);
-                                await CheckAuthAsync(context, command.OrderId);
+                                var order = await CheckAuthAsync(context, command.OrderId);
                                 command.UserId = context.IsAuthenticated() ? context.GetCurrentUserId() : null;
+
+                                // One charge per order at a time: a parallel request waits, then fails validation because the payment is already finished.
+                                // The lock is shared with payment changes, so the amount can't change during the charge.
+                                var distributedLock = context.RequestServices.GetRequiredService<IDistributedLock>();
+                                await using var lockHandle = await distributedLock.AcquireForGraphQLAsync(GetOrderPaymentLockKey(order.Id), context);
 
                                 return await context.GetMediator().Send(command);
                             })
@@ -245,7 +250,7 @@ namespace VirtoCommerce.XOrder.Data.Schemas
 
                                 // One payment change per order at a time, so the storefront payment rules are checked against the latest order.
                                 var distributedLock = context.RequestServices.GetRequiredService<IDistributedLock>();
-                                await using var lockHandle = await distributedLock.AcquireForGraphQLAsync($"{nameof(AddOrUpdateOrderPaymentCommand)}:{command.OrderId}", context);
+                                await using var lockHandle = await distributedLock.AcquireForGraphQLAsync(GetOrderPaymentLockKey(order.Id), context);
 
                                 var response = await context.GetMediator().Send(command);
 
@@ -280,6 +285,12 @@ namespace VirtoCommerce.XOrder.Data.Schemas
         private static string GetCreateOrderFromCartLockKey(string cartId)
         {
             return $"{nameof(CreateOrderFromCartCommand)}:{cartId}";
+        }
+
+        // Takes the ID of the loaded order, because the posted one can differ in letter case.
+        private static string GetOrderPaymentLockKey(string orderId)
+        {
+            return $"{nameof(AddOrUpdateOrderPaymentCommand)}:{orderId}";
         }
 
         private async Task<CustomerOrder> CheckAuthAsync(IResolveFieldContext context, string orderId, bool allowAnonymous = true)

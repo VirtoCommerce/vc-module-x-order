@@ -61,6 +61,11 @@ public class OrderMutationSecurityTests
             })
             .ReturnsAsync(new CustomerOrderAggregate(null, null).GrabCustomerOrder(new CustomerOrder { Id = OrderId }, null, null, null));
 
+        _mediatorMock
+            .Setup(x => x.Send(It.IsAny<IRequest<AuthorizePaymentResult>>(), It.IsAny<CancellationToken>()))
+            .Callback<IRequest<AuthorizePaymentResult>, CancellationToken>((request, _) => _events.Add($"send:{request.GetType().Name}"))
+            .ReturnsAsync(new AuthorizePaymentResult { IsSuccess = true });
+
         var lockHandleMock = new Mock<IDistributedLockHandle>();
         lockHandleMock.Setup(x => x.DisposeAsync()).Callback(() => _events.Add("release")).Returns(ValueTask.CompletedTask);
 
@@ -105,6 +110,30 @@ public class OrderMutationSecurityTests
             $"acquire:{nameof(AddOrUpdateOrderPaymentCommand)}:{OrderId}",
             $"send:{nameof(AddOrUpdateOrderPaymentCommand)}",
             "release");
+    }
+
+    [Theory]
+    [InlineData(OrderId)]
+    [InlineData("ORDER-1")]
+    public async Task AuthorizePayment_ChargesUnderTheSameLockAsPaymentChanges(string postedOrderId)
+    {
+        await ResolveAsync("authorizePayment", new AuthorizePaymentCommand { OrderId = postedOrderId, PaymentId = "payment-1" });
+
+        _events.Should().Equal(
+            $"acquire:{nameof(AddOrUpdateOrderPaymentCommand)}:{OrderId}",
+            $"send:{nameof(AuthorizePaymentCommand)}",
+            "release");
+    }
+
+    [Fact]
+    public async Task AuthorizePayment_NoAccessToOrder_NoLockAndNoCharge()
+    {
+        SetupRequirement<CanAccessOrderAuthorizationRequirement>(succeeded: false);
+
+        var act = () => ResolveAsync("authorizePayment", new AuthorizePaymentCommand { OrderId = OrderId, PaymentId = "payment-1" });
+
+        await act.Should().ThrowAsync<ExecutionError>();
+        _events.Should().BeEmpty();
     }
 
     [Fact]
@@ -186,7 +215,7 @@ public class OrderMutationSecurityTests
     {
         var orderServiceMock = new Mock<ICustomerOrderService>();
         orderServiceMock
-            .Setup(x => x.GetAsync(It.Is<IList<string>>(ids => ids.Contains(OrderId)), It.IsAny<string>(), It.IsAny<bool>()))
+            .Setup(x => x.GetAsync(It.Is<IList<string>>(ids => ids.Contains(OrderId, StringComparer.OrdinalIgnoreCase)), It.IsAny<string>(), It.IsAny<bool>()))
             .ReturnsAsync([_order]);
 
         var schemaBuilder = new OrderSchema(

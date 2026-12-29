@@ -121,6 +121,21 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
             }
         }
 
+        [Theory]
+        [InlineData(PaymentStatus.Authorized, false)]
+        [InlineData(PaymentStatus.Voided, false)]
+        [InlineData(PaymentStatus.New, true)]
+        [InlineData(PaymentStatus.Declined, true)]
+        public async Task Handle_StartsOnlyAnUnfinishedPayment(PaymentStatus status, bool isStarted)
+        {
+            _order.InPayments.Single().PaymentStatus = status;
+
+            var result = await Handler.Handle(PaidBy("customer-1"), CancellationToken.None);
+
+            result.IsSuccess.Should().Be(isStarted);
+            _paymentMethod.Requests.Should().HaveCount(isStarted ? 1 : 0);
+        }
+
         private sealed class RecordingPaymentMethod : PaymentMethod
         {
             public const string MethodCode = "RecordingPaymentMethod";

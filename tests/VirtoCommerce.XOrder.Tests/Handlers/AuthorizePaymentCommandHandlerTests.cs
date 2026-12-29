@@ -272,6 +272,40 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
             result.PublicParameters.Should().BeEmpty("only a confirmation step needs the provider's parameters");
         }
 
+        [Theory]
+        [InlineData(PaymentStatus.Authorized)]
+        [InlineData(PaymentStatus.Paid)]
+        [InlineData(PaymentStatus.PartiallyRefunded)]
+        [InlineData(PaymentStatus.Refunded)]
+        [InlineData(PaymentStatus.Voided)]
+        [InlineData(PaymentStatus.Cancelled)]
+        public async Task Handle_FinishedPayment_IsNotChargedAgain(PaymentStatus status)
+        {
+            _order.InPayments.Single().PaymentStatus = status;
+
+            var result = await Handler.Handle(PaidBy("customer-1"), CancellationToken.None);
+
+            result.IsSuccess.Should().BeFalse();
+            result.ErrorMessage.Should().Contain(status.ToString());
+            _paymentMethod.Requests.Should().BeEmpty();
+        }
+
+        [Theory]
+        [InlineData(PaymentStatus.New)]
+        [InlineData(PaymentStatus.Pending)]
+        [InlineData(PaymentStatus.Custom)]
+        [InlineData(PaymentStatus.Declined)]
+        [InlineData(PaymentStatus.Error)]
+        public async Task Handle_UnfinishedPayment_CanBePaid(PaymentStatus status)
+        {
+            _order.InPayments.Single().PaymentStatus = status;
+
+            var result = await Handler.Handle(PaidBy("customer-1"), CancellationToken.None);
+
+            result.IsSuccess.Should().BeTrue();
+            _paymentMethod.Requests.Should().ContainSingle();
+        }
+
         private sealed class RecordingPaymentMethod : PaymentMethod
         {
             public const string MethodCode = "RecordingPaymentMethod";

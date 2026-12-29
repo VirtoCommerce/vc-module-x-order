@@ -8,7 +8,17 @@ namespace VirtoCommerce.XOrder.Core.Validators
 {
     public class PaymentRequestValidator : AbstractValidator<PaymentInfo>
     {
-        private readonly PaymentStatus[] _invalidStates = [PaymentStatus.Paid];
+        // A payment that holds or has held the money, or was cancelled, is finished: paying it again would charge the customer twice.
+        // Declined and Error are not here, so the customer can try again.
+        private readonly PaymentStatus[] _invalidStates =
+        [
+            PaymentStatus.Authorized,
+            PaymentStatus.Paid,
+            PaymentStatus.PartiallyRefunded,
+            PaymentStatus.Refunded,
+            PaymentStatus.Voided,
+            PaymentStatus.Cancelled,
+        ];
 
         public PaymentRequestValidator()
         {
