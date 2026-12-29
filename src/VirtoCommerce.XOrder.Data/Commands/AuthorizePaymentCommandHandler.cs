@@ -94,15 +94,27 @@ namespace VirtoCommerce.XOrder.Data.Commands
                 await SaveStoredPaymentMethodAsync(postProcessPaymentRequest, processPaymentRequestResult, storedPaymentContext);
             }
 
-            var requiresAction = processPaymentRequestResult.Outcome == ChargeOutcome.RequiresAction;
+            return ToResult(processPaymentRequestResult);
+        }
+
+        /// <summary>
+        /// The payment's outcome for the storefront. Where to confirm the payment with the bank, and the provider's
+        /// parameters for that, go out only when the bank asks for it.
+        /// </summary>
+        protected virtual AuthorizePaymentResult ToResult(PostProcessPaymentRequestResult paymentResult)
+        {
             var result = new AuthorizePaymentResult
             {
-                IsSuccess = processPaymentRequestResult.IsSuccess,
-                ErrorMessage = processPaymentRequestResult.ErrorMessage,
-                RequiresAction = requiresAction,
-                ActionRedirectUrl = requiresAction ? processPaymentRequestResult.RecoveryUrl : null,
-                PublicParameters = requiresAction ? processPaymentRequestResult.PublicParameters ?? [] : [],
+                IsSuccess = paymentResult.IsSuccess,
+                ErrorMessage = paymentResult.ErrorMessage,
             };
+
+            if (paymentResult.Outcome == ChargeOutcome.RequiresAction)
+            {
+                result.RequiresAction = true;
+                result.ActionRedirectUrl = paymentResult.RecoveryUrl;
+                result.PublicParameters = paymentResult.PublicParameters ?? [];
+            }
 
             return result;
         }
