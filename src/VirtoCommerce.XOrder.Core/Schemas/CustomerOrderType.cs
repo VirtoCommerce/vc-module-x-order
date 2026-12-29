@@ -20,7 +20,7 @@ namespace VirtoCommerce.XOrder.Core.Schemas
 {
     public class CustomerOrderType : ExtendableGraphType<CustomerOrderAggregate>
     {
-        [Obsolete("Use the constructor with IOrderPaymentMethodsService. Without it, cardSavingRequired is always false and availablePaymentMethods also has methods that can't save a card the order needs.", DiagnosticId = "VC0015", UrlFormat = "https://docs.virtocommerce.org/products/products-virto3-versions")]
+        [Obsolete("Use the constructor with IOrderPaymentMethodsService. Without it, cardSavingRequired is always false and availablePaymentMethods isn't limited to methods that can save it.", DiagnosticId = "VC0015", UrlFormat = "https://docs.virtocommerce.org/products/products-virto3-versions")]
         public CustomerOrderType(
             IDynamicPropertyResolverService dynamicPropertyResolverService,
             IPaymentMethodsSearchService paymentMethodsSearchService,
