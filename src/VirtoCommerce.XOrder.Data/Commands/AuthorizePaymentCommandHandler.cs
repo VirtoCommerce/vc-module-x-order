@@ -112,7 +112,7 @@ namespace VirtoCommerce.XOrder.Data.Commands
             var result = await _storedPaymentMethodManager.PrepareAsync(request, context);
             if (result.IsSuccess && !await CanPayAsRequiredAsync(payment, request, context))
             {
-                return StoredPaymentMethodOperationResult.Fail("This order can only be paid with a card that can be saved. Choose a card payment method.");
+                return StoredPaymentMethodOperationResult.Fail(StoredPaymentMethodManagerExtensions.CardMustBeSavedMessage);
             }
 
             return result;
@@ -161,15 +161,9 @@ namespace VirtoCommerce.XOrder.Data.Commands
         /// An order that must leave a saved card behind (e.g. one with a subscription) can't be paid with a method that
         /// can't save one, even when the payment was switched to it before the rule applied.
         /// </summary>
-        protected virtual async Task<bool> CanPayAsRequiredAsync(PaymentIn payment, PostProcessPaymentRequest request, StoredPaymentContext context)
+        protected virtual Task<bool> CanPayAsRequiredAsync(PaymentIn payment, PostProcessPaymentRequest request, StoredPaymentContext context)
         {
-            if (payment.PaymentMethod is ISupportStoredCredentialFlow || request.StoredPaymentMethod != null)
-            {
-                return true;
-            }
-
-            var requirement = await _storedPaymentMethodManager.GetRequirementAsync(context);
-            return requirement?.IsRequired != true;
+            return _storedPaymentMethodManager.CanPayAsRequiredAsync(payment, request, context);
         }
 
         /// <summary>

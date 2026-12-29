@@ -102,6 +102,25 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
             _paymentMethod.Requests.Should().BeEmpty();
         }
 
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task Handle_MethodThatCantSaveTheCard_StartsOnlyWhenTheOrderNeedsNoSavedCard(bool isRequired)
+        {
+            _manager
+                .Setup(x => x.GetRequirementAsync(It.IsAny<StoredPaymentContext>()))
+                .ReturnsAsync(new StoredPaymentRequirement { IsRequired = isRequired });
+
+            var result = await Handler.Handle(PaidBy("customer-1"), CancellationToken.None);
+
+            result.IsSuccess.Should().Be(!isRequired);
+            _paymentMethod.Requests.Should().HaveCount(isRequired ? 0 : 1, "the customer must not pay at the provider first and be refused afterwards");
+            if (isRequired)
+            {
+                result.ErrorMessage.Should().Be("This order can only be paid with a card that can be saved. Choose a card payment method.");
+            }
+        }
+
         private sealed class RecordingPaymentMethod : PaymentMethod
         {
             public const string MethodCode = "RecordingPaymentMethod";

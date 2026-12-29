@@ -67,14 +67,11 @@ namespace VirtoCommerce.XOrder.Data.Commands
 
             // A provider that asks to save the card, or to pay with a saved one, when the payment starts (e.g. a hosted page
             // that tokenizes the card) needs the storeForFutureUse, consentId and storedPaymentMethodId already here.
-            if (_storedPaymentMethodManager != null)
+            var storedPaymentContext = GetStoredPaymentContext(paymentInfo.CustomerOrder, paymentInfo.Payment, request.UserId);
+            var prepareResult = await PrepareStoredPaymentMethodAsync(paymentInfo.Payment, processPaymentRequest, storedPaymentContext);
+            if (!prepareResult.IsSuccess)
             {
-                var storedPaymentContext = GetStoredPaymentContext(paymentInfo.CustomerOrder, paymentInfo.Payment, request.UserId);
-                var prepareResult = await _storedPaymentMethodManager.PrepareAsync(processPaymentRequest, storedPaymentContext);
-                if (!prepareResult.IsSuccess)
-                {
-                    return ErrorResult<InitializePaymentResult>(prepareResult.ErrorMessage);
-                }
+                return ErrorResult<InitializePaymentResult>(prepareResult.ErrorMessage);
             }
 
             var processPaymentResult = await paymentInfo.Payment.PaymentMethod.ProcessPaymentAsync(processPaymentRequest, cancellationToken);
@@ -95,6 +92,32 @@ namespace VirtoCommerce.XOrder.Data.Commands
             };
 
             return result;
+        }
+
+        private async Task<StoredPaymentMethodOperationResult> PrepareStoredPaymentMethodAsync(PaymentIn payment, ProcessPaymentRequest request, StoredPaymentContext context)
+        {
+            // The obsolete constructor has no manager: the payment works as before saved cards.
+            if (_storedPaymentMethodManager == null)
+            {
+                return StoredPaymentMethodOperationResult.Success();
+            }
+
+            var result = await _storedPaymentMethodManager.PrepareAsync(request, context);
+            if (result.IsSuccess && !await CanPayAsRequiredAsync(payment, request, context))
+            {
+                return StoredPaymentMethodOperationResult.Fail(StoredPaymentMethodManagerExtensions.CardMustBeSavedMessage);
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// The same check as in <see cref="AuthorizePaymentCommandHandler"/>, before the payment starts: on a hosted page the
+        /// customer would otherwise pay at the provider first and be refused only afterwards.
+        /// </summary>
+        protected virtual Task<bool> CanPayAsRequiredAsync(PaymentIn payment, ProcessPaymentRequest request, StoredPaymentContext context)
+        {
+            return _storedPaymentMethodManager.CanPayAsRequiredAsync(payment, request, context);
         }
 
         /// <summary>
