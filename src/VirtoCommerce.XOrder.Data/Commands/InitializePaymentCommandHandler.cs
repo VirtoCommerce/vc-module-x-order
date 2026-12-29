@@ -1,8 +1,12 @@
+using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using VirtoCommerce.OrdersModule.Core.Model;
 using VirtoCommerce.OrdersModule.Core.Services;
+using VirtoCommerce.PaymentModule.Core.Model.StoredCredentials;
+using VirtoCommerce.PaymentModule.Core.Services;
 using VirtoCommerce.PaymentModule.Model.Requests;
 using VirtoCommerce.Platform.Core.Common;
 using VirtoCommerce.StoreModule.Core.Services;
@@ -14,11 +18,24 @@ namespace VirtoCommerce.XOrder.Data.Commands
 {
     public class InitializePaymentCommandHandler : PaymentCommandHandlerBase, IRequestHandler<InitializePaymentCommand, InitializePaymentResult>
     {
+        private readonly IStoredPaymentMethodManager _storedPaymentMethodManager;
+
+        public InitializePaymentCommandHandler(
+            ICustomerOrderService customerOrderService,
+            IPaymentService paymentService,
+            IStoreService storeService,
+            IStoredPaymentMethodManager storedPaymentMethodManager)
+            : base(customerOrderService, paymentService, storeService)
+        {
+            _storedPaymentMethodManager = storedPaymentMethodManager;
+        }
+
+        [Obsolete("Use the constructor with IStoredPaymentMethodManager: without it, the payment can't ask the provider to save the card.")]
         public InitializePaymentCommandHandler(
             ICustomerOrderService customerOrderService,
             IPaymentService paymentService,
             IStoreService storeService)
-            : base(customerOrderService, paymentService, storeService)
+            : this(customerOrderService, paymentService, storeService, storedPaymentMethodManager: null)
         {
         }
 
@@ -48,6 +65,18 @@ namespace VirtoCommerce.XOrder.Data.Commands
                 Parameters = parameters,
             };
 
+            // A provider that asks to save the card, or to pay with a saved one, when the payment starts (e.g. a hosted page
+            // that tokenizes the card) needs the storeForFutureUse, consentId and storedPaymentMethodId already here.
+            if (_storedPaymentMethodManager != null)
+            {
+                var storedPaymentContext = GetStoredPaymentContext(paymentInfo.CustomerOrder, paymentInfo.Payment, request.UserId);
+                var prepareResult = await _storedPaymentMethodManager.PrepareAsync(processPaymentRequest, storedPaymentContext);
+                if (!prepareResult.IsSuccess)
+                {
+                    return ErrorResult<InitializePaymentResult>(prepareResult.ErrorMessage);
+                }
+            }
+
             var processPaymentResult = await paymentInfo.Payment.PaymentMethod.ProcessPaymentAsync(processPaymentRequest, cancellationToken);
 
             var result = new InitializePaymentResult
@@ -66,6 +95,23 @@ namespace VirtoCommerce.XOrder.Data.Commands
             };
 
             return result;
+        }
+
+        /// <summary>
+        /// The card belongs to the user who pays, who is not always the order's customer. A guest (no user) can neither
+        /// save a card nor pay with a saved one.
+        /// </summary>
+        protected virtual StoredPaymentContext GetStoredPaymentContext(CustomerOrder order, PaymentIn payment, string userId)
+        {
+            return new StoredPaymentContext
+            {
+                StoreId = order.StoreId,
+                CustomerId = userId,
+                OrganizationId = order.OrganizationId,
+                PaymentMethodCode = payment.GatewayCode,
+                OrderId = order.Id,
+                PaymentId = payment.Id,
+            };
         }
     }
 }

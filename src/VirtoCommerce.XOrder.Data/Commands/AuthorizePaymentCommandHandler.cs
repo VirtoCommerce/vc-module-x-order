@@ -94,10 +94,14 @@ namespace VirtoCommerce.XOrder.Data.Commands
                 await SaveStoredPaymentMethodAsync(postProcessPaymentRequest, processPaymentRequestResult, storedPaymentContext);
             }
 
+            var requiresAction = processPaymentRequestResult.Outcome == ChargeOutcome.RequiresAction;
             var result = new AuthorizePaymentResult
             {
                 IsSuccess = processPaymentRequestResult.IsSuccess,
                 ErrorMessage = processPaymentRequestResult.ErrorMessage,
+                RequiresAction = requiresAction,
+                ActionRedirectUrl = requiresAction ? processPaymentRequestResult.RecoveryUrl : null,
+                PublicParameters = requiresAction ? processPaymentRequestResult.PublicParameters ?? [] : [],
             };
 
             return result;

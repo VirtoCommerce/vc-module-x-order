@@ -218,6 +218,43 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
             result.IsSuccess.Should().BeTrue("the payment was approved and saved before the card");
         }
 
+        [Fact]
+        public async Task Handle_BankMustConfirmThePayment_SaysWhereToConfirmIt()
+        {
+            _paymentMethod.Result = new PostProcessPaymentRequestResult
+            {
+                IsSuccess = false,
+                Outcome = ChargeOutcome.RequiresAction,
+                RecoveryUrl = "https://provider.example/3ds",
+                PublicParameters = new Dictionary<string, string> { ["clientSecret"] = "secret-1" },
+            };
+
+            var result = await Handler.Handle(Command(), CancellationToken.None);
+
+            result.IsSuccess.Should().BeFalse();
+            result.RequiresAction.Should().BeTrue();
+            result.ActionRedirectUrl.Should().Be("https://provider.example/3ds");
+            result.PublicParameters.Should().ContainKey("clientSecret");
+        }
+
+        [Fact]
+        public async Task Handle_DeclinedPayment_AsksForNoConfirmation()
+        {
+            _paymentMethod.Result = new PostProcessPaymentRequestResult
+            {
+                IsSuccess = false,
+                Outcome = ChargeOutcome.HardDecline,
+                RecoveryUrl = "https://provider.example/unused",
+                PublicParameters = new Dictionary<string, string> { ["internal"] = "x" },
+            };
+
+            var result = await Handler.Handle(Command(), CancellationToken.None);
+
+            result.RequiresAction.Should().BeFalse();
+            result.ActionRedirectUrl.Should().BeNull();
+            result.PublicParameters.Should().BeEmpty("only a confirmation step needs the provider's parameters");
+        }
+
         private sealed class RecordingPaymentMethod : PaymentMethod
         {
             public const string MethodCode = "RecordingPaymentMethod";
