@@ -37,6 +37,15 @@ namespace VirtoCommerce.XOrder.Data.Commands
             _logger = logger;
         }
 
+        [Obsolete("Use the constructor with IStoredPaymentMethodManager: without it, the payment can neither save the card nor use a saved one.", DiagnosticId = "VC0015", UrlFormat = "https://docs.virtocommerce.org/products/products-virto3-versions")]
+        public AuthorizePaymentCommandHandler(
+            ICustomerOrderService customerOrderService,
+            IPaymentService paymentService,
+            IStoreService storeService)
+            : this(customerOrderService, paymentService, storeService, storedPaymentMethodManager: null, logger: null)
+        {
+        }
+
         public async Task<AuthorizePaymentResult> Handle(AuthorizePaymentCommand request, CancellationToken cancellationToken)
         {
             var paymentInfo = await GetPaymentInfo(request);
@@ -72,15 +81,18 @@ namespace VirtoCommerce.XOrder.Data.Commands
             // Save the card or pay with a saved one: the posted storeForFutureUse, consentId and storedPaymentMethodId
             // become typed request fields, and a saved card is checked against the user who pays.
             var storedPaymentContext = GetStoredPaymentContext(paymentInfo.CustomerOrder, paymentInfo.Payment, request.UserId);
-            var prepareResult = await _storedPaymentMethodManager.PrepareAsync(postProcessPaymentRequest, storedPaymentContext);
-            if (!prepareResult.IsSuccess)
+            if (_storedPaymentMethodManager != null)
             {
-                return ErrorResult<AuthorizePaymentResult>(prepareResult.ErrorMessage);
-            }
+                var prepareResult = await _storedPaymentMethodManager.PrepareAsync(postProcessPaymentRequest, storedPaymentContext);
+                if (!prepareResult.IsSuccess)
+                {
+                    return ErrorResult<AuthorizePaymentResult>(prepareResult.ErrorMessage);
+                }
 
-            if (!await CanPayAsRequiredAsync(paymentInfo.Payment, postProcessPaymentRequest, storedPaymentContext))
-            {
-                return ErrorResult<AuthorizePaymentResult>("This order can only be paid with a card that can be saved. Choose a card payment method.");
+                if (!await CanPayAsRequiredAsync(paymentInfo.Payment, postProcessPaymentRequest, storedPaymentContext))
+                {
+                    return ErrorResult<AuthorizePaymentResult>("This order can only be paid with a card that can be saved. Choose a card payment method.");
+                }
             }
 
             var processPaymentRequestResult = await paymentInfo.Payment.PaymentMethod.PostProcessPaymentAsync(postProcessPaymentRequest, cancellationToken);
@@ -91,7 +103,10 @@ namespace VirtoCommerce.XOrder.Data.Commands
 
                 await _customerOrderService.SaveChangesAsync(new[] { paymentInfo.CustomerOrder });
 
-                await SaveStoredPaymentMethodAsync(postProcessPaymentRequest, processPaymentRequestResult, storedPaymentContext);
+                if (_storedPaymentMethodManager != null)
+                {
+                    await SaveStoredPaymentMethodAsync(postProcessPaymentRequest, processPaymentRequestResult, storedPaymentContext);
+                }
             }
 
             return ToResult(processPaymentRequestResult);

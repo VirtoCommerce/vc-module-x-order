@@ -122,6 +122,23 @@ namespace VirtoCommerce.XOrder.Tests.Handlers
         }
 
         [Fact]
+        public async Task Handle_ObsoleteConstructor_PaysWithoutSavedCards()
+        {
+            var storeService = new Mock<IStoreService>();
+            storeService
+                .Setup(x => x.GetAsync(It.IsAny<IList<string>>(), It.IsAny<string>(), It.IsAny<bool>()))
+                .ReturnsAsync([new Store { Id = "store-1" }]);
+#pragma warning disable VC0015 // The obsolete constructor must keep working for subclasses that call it
+            var handler = new AuthorizePaymentCommandHandler(_orderService.Object, new Mock<IPaymentService>().Object, storeService.Object);
+#pragma warning restore VC0015
+
+            var result = await handler.Handle(Command(), CancellationToken.None);
+
+            result.IsSuccess.Should().BeTrue();
+            _paymentMethod.Requests.Should().ContainSingle();
+        }
+
+        [Fact]
         public async Task Handle_GuestPays_HasNoCardOwner()
         {
             StoredPaymentContext context = null;

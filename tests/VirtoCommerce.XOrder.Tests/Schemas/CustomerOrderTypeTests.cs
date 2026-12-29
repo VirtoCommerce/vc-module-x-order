@@ -54,7 +54,7 @@ public class CustomerOrderTypeTests
 
         // Only the field under test is exposed, so the schema does not need the dependencies of every nested order type
         var orderType = new ObjectGraphType<CustomerOrderAggregate> { Name = "CustomerOrderType" };
-        orderType.AddField(new CustomerOrderType(null, null, null).Fields.Single(x => x.Name == "coupons"));
+        orderType.AddField(new CustomerOrderType(null, null, null, null).Fields.Single(x => x.Name == "coupons"));
 
         var queryType = new ObjectGraphType { Name = "Query" };
         queryType.AddField(new FieldType
