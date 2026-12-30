@@ -47,17 +47,30 @@ namespace VirtoCommerce.XOrder.Data.Commands
         private readonly ICustomerOrderService _customerOrderService;
         private readonly IPaymentMethodsSearchService _paymentMethodsSearchService;
         private readonly ICustomerOrderTotalsCalculator _totalsCalculator;
+        private readonly IOrderPaymentMethodsService _orderPaymentMethodsService;
 
         public AddOrUpdateOrderPaymentCommandHandler(
             ICustomerOrderAggregateRepository customerOrderAggregateRepository,
             ICustomerOrderService customerOrderService,
             IPaymentMethodsSearchService paymentMethodsSearchService,
-            ICustomerOrderTotalsCalculator totalsCalculator)
+            ICustomerOrderTotalsCalculator totalsCalculator,
+            IOrderPaymentMethodsService orderPaymentMethodsService)
         {
             _customerOrderAggregateRepository = customerOrderAggregateRepository;
             _customerOrderService = customerOrderService;
             _paymentMethodsSearchService = paymentMethodsSearchService;
             _totalsCalculator = totalsCalculator;
+            _orderPaymentMethodsService = orderPaymentMethodsService;
+        }
+
+        [Obsolete("Use the constructor with IOrderPaymentMethodsService. Without it, an order that must save the card (e.g. one with a subscription) can be switched to a payment method that can't save one.", DiagnosticId = "VC0015", UrlFormat = "https://docs.virtocommerce.org/products/products-virto3-versions")]
+        public AddOrUpdateOrderPaymentCommandHandler(
+            ICustomerOrderAggregateRepository customerOrderAggregateRepository,
+            ICustomerOrderService customerOrderService,
+            IPaymentMethodsSearchService paymentMethodsSearchService,
+            ICustomerOrderTotalsCalculator totalsCalculator)
+            : this(customerOrderAggregateRepository, customerOrderService, paymentMethodsSearchService, totalsCalculator, orderPaymentMethodsService: null)
+        {
         }
 
         [Obsolete("Use the constructor with ICustomerOrderTotalsCalculator. Without it, a storefront payment amount is taken from the order total before the new payment fee is added.", DiagnosticId = "VC0015", UrlFormat = "https://docs.virtocommerce.org/products/products-virto3-versions")]
@@ -65,7 +78,7 @@ namespace VirtoCommerce.XOrder.Data.Commands
             ICustomerOrderAggregateRepository customerOrderAggregateRepository,
             ICustomerOrderService customerOrderService,
             IPaymentMethodsSearchService paymentMethodsSearchService)
-            : this(customerOrderAggregateRepository, customerOrderService, paymentMethodsSearchService, totalsCalculator: null)
+            : this(customerOrderAggregateRepository, customerOrderService, paymentMethodsSearchService, totalsCalculator: null, orderPaymentMethodsService: null)
         {
         }
 
@@ -205,9 +218,19 @@ namespace VirtoCommerce.XOrder.Data.Commands
 
         /// <summary>
         /// Active payment methods of the order's store; only the method with <paramref name="gatewayCode"/> when it is set.
+        /// With <see cref="IOrderPaymentMethodsService"/>, the methods the order can be paid with: a payment can't be switched
+        /// to a method the storefront doesn't offer for the order (e.g. cash for an order with a subscription).
         /// </summary>
         protected virtual async Task<IList<PaymentMethod>> GetAvailablePaymentMethodsAsync(CustomerOrder order, string gatewayCode)
         {
+            if (_orderPaymentMethodsService != null)
+            {
+                var methods = await _orderPaymentMethodsService.GetAvailablePaymentMethodsAsync(order);
+                return string.IsNullOrEmpty(gatewayCode)
+                    ? methods
+                    : methods.Where(x => x.Code.EqualsIgnoreCase(gatewayCode)).ToList();
+            }
+
             var criteria = new PaymentMethodsSearchCriteria
             {
                 IsActive = true,
