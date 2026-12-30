@@ -9,8 +9,8 @@
       "description": "Esta configuração é a nível de loja"
     },
     "XOrder.PurchasedProductsLowStockThreshold": {
-      "title": "Limite de estoque baixo para produtos comprados (xAPI)",
-      "description": "Um produto do histórico de compras do comprador é marcado com estoque baixo quando sua quantidade disponível é igual ou inferior a este número, incluindo os esgotados. Esta configuração se aplica no nível da loja"
+      "title": "Limite de estoque baixo (xAPI)",
+      "description": "A loja marca um produto com estoque baixo no catálogo e nos pedidos do comprador quando sua quantidade disponível é igual ou inferior a este número. O filtro de estoque baixo dos itens pedidos inclui também os esgotados. Esta configuração se aplica no nível da loja"
     }
   }
 }

@@ -9,8 +9,8 @@
       "description": "This setting is store level"
     },
     "XOrder.PurchasedProductsLowStockThreshold": {
-      "title": "Low stock threshold for purchased products (xAPI)",
-      "description": "A product in the buyer's purchase history is marked as low on stock when its available quantity is at or below this number, out of stock included. This is a store-level setting"
+      "title": "Low stock threshold (xAPI)",
+      "description": "The storefront marks a product as low on stock in the catalog and in the buyer's orders when its available quantity is at or below this number. The Low stock filter of ordered items also includes products that are out of stock. This is a store-level setting"
     }
   }
 }

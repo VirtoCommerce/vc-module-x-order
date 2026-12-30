@@ -9,8 +9,8 @@
       "description": "To ustawienie dotyczy poziomu sklepu"
     },
     "XOrder.PurchasedProductsLowStockThreshold": {
-      "title": "Próg niskiego stanu dla kupionych produktów (xAPI)",
-      "description": "Produkt z historii zakupów kupującego jest oznaczany jako kończący się, gdy jego dostępna ilość jest równa lub mniejsza od tej liczby, łącznie z brakiem w magazynie. To ustawienie działa na poziomie sklepu"
+      "title": "Próg niskiego stanu magazynowego (xAPI)",
+      "description": "Sklep oznacza produkt jako kończący się w katalogu i w zamówieniach kupującego, gdy jego dostępna ilość jest równa lub mniejsza od tej liczby. Filtr niskiego stanu wśród zamówionych pozycji obejmuje także produkty niedostępne w magazynie. To ustawienie działa na poziomie sklepu"
     }
   }
 }

@@ -9,8 +9,8 @@
       "description": "Diese Einstellung gilt auf Shop-Ebene"
     },
     "XOrder.PurchasedProductsLowStockThreshold": {
-      "title": "Schwellenwert für niedrigen Bestand bei gekauften Produkten (xAPI)",
-      "description": "Ein Produkt aus der Kaufhistorie des Käufers wird als knapp markiert, wenn seine verfügbare Menge diesen Wert nicht überschreitet, ausverkaufte Produkte eingeschlossen. Diese Einstellung gilt auf Shop-Ebene"
+      "title": "Schwellenwert für niedrigen Bestand (xAPI)",
+      "description": "Der Shop markiert ein Produkt im Katalog und in den Bestellungen des Käufers als knapp, wenn seine verfügbare Menge diesen Wert nicht überschreitet. Der Filter für niedrigen Bestand bei bestellten Artikeln enthält auch ausverkaufte Produkte. Diese Einstellung gilt auf Shop-Ebene"
     }
   }
 }
